@@ -1,0 +1,12 @@
+[project]
+name = "docs-mcp"
+version = "0.1.0"
+description = "MCP Server for Company DOCX Documentation (Pinecone + RabbitMQ docs.sync)"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.6.0,<2",
+    "aio-pika>=9.4.3",
+    "langchain-openai>=0.2.14",
+    "pinecone>=5.4.0",
+    "pydantic>=2.9.0",
+]

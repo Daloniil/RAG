@@ -1,0 +1,329 @@
+name: ai-rag
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai-rag-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_agent_db}
+    ports:
+      - "5439:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ai_agent_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: ai-rag-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: ai-rag-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  s3:
+    image: chrislusf/seaweedfs:latest
+    container_name: s3
+    command: "server -s3 -s3.port=9000 -filer -filer.port=8888 -dir=/data"
+    ports:
+      - "9000:9000"
+      - "8888:8888"
+    volumes:
+      - s3_data:/data
+    restart: unless-stopped
+
+  chat_service:
+    build:
+      context: ./backend
+      dockerfile: chat_service/Dockerfile
+    container_name: ai-rag-chat-service
+    environment:
+      PORT: "3001"
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "3001:3001"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  task_service:
+    build:
+      context: ./backend
+      dockerfile: task_service/Dockerfile
+    container_name: ai-rag-task-service
+    environment:
+      PORT: "3002"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
+    ports:
+      - "3002:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  task_mcp:
+    build:
+      context: ./backend
+      dockerfile: task_mcp/Dockerfile
+    container_name: ai-rag-task-mcp
+    environment:
+      PORT: "8020"
+      TASK_SERVICE_URL: http://task_service:3002
+    ports:
+      - "8020:8020"
+    depends_on:
+      - task_service
+    restart: unless-stopped
+
+  docs_mcp:
+    build:
+      context: ./backend
+      dockerfile: docs_mcp/Dockerfile
+    container_name: ai-rag-docs-mcp
+    env_file:
+      - .env
+    environment:
+      PORT: "8021"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
+      LM_STUDIO_BASE_URL: http://host.docker.internal:1234/v1
+    ports:
+      - "8025:8021"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  profile_service:
+    build:
+      context: ./backend
+      dockerfile: profile_service/Dockerfile
+    container_name: profile-service
+    environment:
+      PORT: "3003"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
+      S3_ENDPOINT: http://s3:9000
+      S3_BUCKET: avatars
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "3003:3003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_started
+    restart: unless-stopped
+
+  profile_mcp:
+    build:
+      context: ./backend
+      dockerfile: profile_mcp/Dockerfile
+    container_name: ai-rag-profile-mcp
+    environment:
+      PORT: "8022"
+      PROFILE_SERVICE_URL: http://profile_service:3003
+    ports:
+      - "8022:8022"
+    depends_on:
+      - profile_service
+    restart: unless-stopped
+
+  image_gen_service:
+    build:
+      context: ./backend
+      dockerfile: image_gen_service/Dockerfile
+    container_name: image-gen-service
+    environment:
+      PORT: "3004"
+      DRAW_THINGS_URL: ${DRAW_THINGS_URL:-http://host.docker.internal:7860}
+      PROFILE_SERVICE_URL: http://profile_service:3003
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "3004:3004"
+    depends_on:
+      - profile_service
+    restart: unless-stopped
+
+  api_gateway:
+    build:
+      context: ./backend
+      dockerfile: api_gateway/Dockerfile
+    container_name: ai-rag-gateway
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      CHAT_SERVICE_URL: http://chat_service:3001
+      TASK_SERVICE_URL: http://task_service:3002
+      PROFILE_SERVICE_URL: http://profile_service:3003
+      WHISPER_URL: http://whisper:8000
+    ports:
+      - "8010:8010"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      chat_service:
+        condition: service_started
+      task_service:
+        condition: service_started
+      profile_service:
+        condition: service_started
+    restart: unless-stopped
+
+  agent_worker:
+    build:
+      context: ./backend
+      dockerfile: agent_worker/Dockerfile
+    container_name: ai-rag-agent-worker
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
+      CHAT_SERVICE_URL: http://chat_service:3001
+      IMAGE_GEN_SERVICE_URL: http://image_gen_service:3004
+      S3_FILER_URL: http://s3:8888
+      TASK_MCP_URL: http://task_mcp:8020/mcp
+      DOCS_MCP_URL: http://docs_mcp:8021/mcp
+      PROFILE_MCP_URL: http://profile_mcp:8022/mcp
+      LM_STUDIO_BASE_URL: http://host.docker.internal:1234/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  docs_sync_worker:
+    build:
+      context: ./backend
+      dockerfile: docs_sync_worker/Dockerfile
+    container_name: ai-rag-docs-sync
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
+      CHAT_SERVICE_URL: http://chat_service:3001
+      LM_STUDIO_BASE_URL: http://host.docker.internal:1234/v1
+      DOCS_DIR: /app/documents
+    volumes:
+      - ./documents:/app/documents
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  whisper:
+    image: fedirz/faster-whisper-server:latest-cpu
+    container_name: whisper-service
+    environment:
+      WHISPER__MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}
+      WHISPER__INFERENCE_DEVICE: cpu
+      WHISPER__TTL: "-1"
+    volumes:
+      - whisper_cache:/root/.cache/huggingface
+    ports:
+      - "8005:8000"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: ai-rag-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3005:3000"
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.1.1
+    container_name: ai-rag-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./monitoring/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.1.1
+    container_name: ai-rag-promtail
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./monitoring/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: ai-rag-frontend
+    ports:
+      - "5179:80"
+    depends_on:
+      - api_gateway
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+  redis_data:
+  s3_data:
+  whisper_cache:
+  loki_data:
+  grafana_data:

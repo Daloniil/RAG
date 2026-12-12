@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: AI Rag Dashboards
+    orgId: 1
+    folder: AI Rag
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /etc/grafana/provisioning/dashboards

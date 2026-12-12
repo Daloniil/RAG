@@ -1,0 +1,18 @@
+[project]
+name = "agent-worker"
+version = "0.1.0"
+description = "LangGraph + LangChain + Pinecone + RabbitMQ Agent Worker"
+requires-python = ">=3.11"
+dependencies = [
+    "aio-pika>=9.4.3",
+    "langchain>=0.3.12",
+    "langchain-mcp-adapters>=0.1.0",
+    "langchain-openai>=0.2.14",
+    "langgraph>=0.2.60",
+    "pinecone>=5.4.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "python-dotenv>=1.0.1",
+]

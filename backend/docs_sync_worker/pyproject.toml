@@ -1,0 +1,16 @@
+[project]
+name = "docs-sync-worker"
+version = "0.1.0"
+description = "Cron & RabbitMQ worker for syncing local PDF/DOCX company docs into Pinecone"
+requires-python = ">=3.11"
+dependencies = [
+    "aio-pika>=9.4.3",
+    "langchain-openai>=0.2.14",
+    "pinecone>=5.4.0",
+    "pymupdf>=1.25.0",
+    "python-docx>=1.1.2",
+    "pydantic-settings>=2.6.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "python-dotenv>=1.0.1",
+]
