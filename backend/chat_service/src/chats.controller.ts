@@ -135,4 +135,44 @@ export class ChatsController {
       Number(end ?? -1)
     );
   }
+
+  @Get("chats/:chatId/attachments")
+  listAttachments(
+    @Headers("x-user-id") userIdHeader: string | undefined,
+    @Param("chatId") chatId: string,
+    @Query("limit") limit?: string,
+    @Query("offset") offset?: string
+  ) {
+    return this.chatsService.listAttachments(
+      parseUserIdHeader(userIdHeader),
+      chatId,
+      limit ? Number(limit) : 20,
+      offset ? Number(offset) : 0
+    );
+  }
+
+  @Get("chats/:chatId/search")
+  searchMessages(
+    @Headers("x-user-id") userIdHeader: string | undefined,
+    @Param("chatId") chatId: string,
+    @Query("q") q?: string
+  ) {
+    return this.chatsService.searchMessages(parseUserIdHeader(userIdHeader), chatId, q || "");
+  }
+
+  @Get("chats/:chatId/info")
+  getChatInfo(
+    @Headers("x-user-id") userIdHeader: string | undefined,
+    @Param("chatId") chatId: string
+  ) {
+    return this.chatsService.getChatInfo(parseUserIdHeader(userIdHeader), chatId);
+  }
+
+  @Get("chats/:chatId/links")
+  listLinks(
+    @Headers("x-user-id") userIdHeader: string | undefined,
+    @Param("chatId") chatId: string
+  ) {
+    return this.chatsService.listLinks(parseUserIdHeader(userIdHeader), chatId);
+  }
 }

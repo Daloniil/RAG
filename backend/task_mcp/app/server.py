@@ -1,3 +1,4 @@
+import json
 from typing import Any, Literal, Optional
 
 from mcp.server.fastmcp import FastMCP
@@ -23,10 +24,33 @@ async def task_list_tasks(
     status: Optional[Literal["todo", "in_progress", "review", "done"]] = None,
     assignee_username: Optional[str] = None,
 ) -> str:
-    """List tasks on the global Kanban board, optionally filtered by status or assignee username."""
+    """List tasks on the global Kanban board, optionally filtered by status or exact assignee_username (call task_list_users first if you only know a person's display/first name)."""
+    resolved_assignee = assignee_username
+    if assignee_username and assignee_username not in {"all", "unassigned"}:
+        users_raw = await task_client.request_text("GET", "/users")
+        try:
+            users = json.loads(users_raw)
+        except Exception:
+            users = []
+        if isinstance(users, list):
+            usernames = [u["username"] for u in users if isinstance(u, dict) and u.get("username")]
+            target = assignee_username.strip().lower()
+            matched = next((u for u in usernames if u.lower() == target), None)
+            if matched is None:
+                return json.dumps(
+                    {
+                        "tasks": [],
+                        "warning": f"User '{assignee_username}' not found.",
+                        "available_usernames": usernames,
+                        "hint": "Retry task_list_tasks with the exact matching username from available_usernames.",
+                    },
+                    ensure_ascii=False,
+                )
+            resolved_assignee = matched
+
     params = {
         k: v
-        for k, v in {"status": status, "assignee_username": assignee_username}.items()
+        for k, v in {"status": status, "assignee_username": resolved_assignee}.items()
         if v is not None
     }
     return await task_client.request_text("GET", "/tasks", params=params or None)

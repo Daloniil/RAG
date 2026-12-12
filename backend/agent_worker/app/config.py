@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     TASK_MCP_URL: str = "http://localhost:8020/mcp"
     DOCS_MCP_URL: str = "http://localhost:8021/mcp"
     PROFILE_MCP_URL: str = "http://localhost:8022/mcp"
+    DM_MCP_URL: str = "http://localhost:8023/mcp"
 
     LM_STUDIO_BASE_URL: str = "http://localhost:1234/v1"
     LM_STUDIO_CHAT_MODEL: str = "qwen2.5-7b-instruct"

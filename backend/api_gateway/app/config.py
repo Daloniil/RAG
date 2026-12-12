@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     CHAT_SERVICE_URL: str = "http://localhost:3001"
     TASK_SERVICE_URL: str = "http://localhost:3002"
     PROFILE_SERVICE_URL: str = "http://localhost:3003"
+    DM_SERVICE_URL: str = "http://localhost:3005"
     WHISPER_URL: str = "http://localhost:8005"
     JWT_SECRET_KEY: str = "dev-super-secret-jwt-key-change-in-prod-9f8e7d6c5b4a"
     JWT_ALGORITHM: str = "HS256"

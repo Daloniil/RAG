@@ -51,7 +51,7 @@ async def build_multimodal_human_message(
 
     content_parts: list[dict[str, Any]] = [{"type": "text", "text": user_message}]
     async with httpx.AsyncClient(base_url=settings.S3_FILER_URL, timeout=15.0) as client:
-        for att in attachments[:10]:
+        for idx, att in enumerate(attachments[:10], start=1):
             url = str(att.get("url", ""))
             ctype = str(att.get("contentType") or _guess_content_type(url))
             s3_path = _resolve_s3_path(url)
@@ -61,6 +61,7 @@ async def build_multimodal_human_message(
                 resp = await client.get(s3_path)
                 if resp.status_code == 200:
                     b64 = base64.b64encode(resp.content).decode("ascii")
+                    content_parts.append({"type": "text", "text": f"Image #{idx} ({url}):"})
                     content_parts.append(
                         {
                             "type": "image_url",
@@ -114,8 +115,8 @@ def extract_attachments_from_tool_output(parsed_output: Any) -> list[dict[str, A
 
 def compact_messages_for_llm(
     messages: list[BaseMessage],
-    keep_full_tool_msgs: int = 4,
-    max_old_tool_chars: int = 450,
+    keep_full_tool_msgs: int = 12,
+    max_old_tool_chars: int = 1200,
 ) -> list[BaseMessage]:
     """Keep recent tool outputs in full while compacting older tool results and stale multimodal frames."""
     tool_indices = [i for i, m in enumerate(messages) if isinstance(m, ToolMessage)]

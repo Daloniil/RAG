@@ -32,11 +32,12 @@ async def _load_from_server(name: str, url: str) -> list[BaseTool]:
 
 
 async def load_mcp_tools() -> list[BaseTool]:
-    """Load tools dynamically from Task MCP, Docs MCP, and Profile MCP servers."""
+    """Load tools dynamically from Task MCP, Docs MCP, Profile MCP, and DM MCP servers."""
     task_tools = await _load_from_server("task-mcp", settings.TASK_MCP_URL)
     docs_tools = await _load_from_server("docs-mcp", settings.DOCS_MCP_URL)
     profile_tools = await _load_from_server("profile-mcp", settings.PROFILE_MCP_URL)
-    return [*task_tools, *docs_tools, *profile_tools]
+    dm_tools = await _load_from_server("dm-mcp", settings.DM_MCP_URL)
+    return [*task_tools, *docs_tools, *profile_tools, *dm_tools]
 
 
 def mcp_tools_to_metadata(mcp_tools: list[BaseTool]) -> list[dict[str, Any]]:

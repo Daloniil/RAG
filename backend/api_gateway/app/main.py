@@ -15,6 +15,7 @@ from app.routers import (
     auth_router,
     board_router,
     chats_router,
+    dm_router,
     health_router,
     inspector_router,
     profile_router,
@@ -81,3 +82,4 @@ app.include_router(profile_router)
 app.include_router(chats_router)
 app.include_router(inspector_router)
 app.include_router(board_router)
+app.include_router(dm_router)

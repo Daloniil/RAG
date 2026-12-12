@@ -13,16 +13,18 @@ class ServiceClients:
         self.chat: httpx.AsyncClient | None = None
         self.task: httpx.AsyncClient | None = None
         self.profile: httpx.AsyncClient | None = None
+        self.dm: httpx.AsyncClient | None = None
         self.whisper: httpx.AsyncClient | None = None
 
     async def startup(self) -> None:
         self.chat = httpx.AsyncClient(base_url=settings.CHAT_SERVICE_URL, timeout=15.0)
         self.task = httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=15.0)
         self.profile = httpx.AsyncClient(base_url=settings.PROFILE_SERVICE_URL, timeout=15.0)
+        self.dm = httpx.AsyncClient(base_url=settings.DM_SERVICE_URL, timeout=15.0)
         self.whisper = httpx.AsyncClient(base_url=settings.WHISPER_URL, timeout=120.0)
 
     async def shutdown(self) -> None:
-        for client in (self.chat, self.task, self.profile, self.whisper):
+        for client in (self.chat, self.task, self.profile, self.dm, self.whisper):
             if client is not None:
                 await client.aclose()
 

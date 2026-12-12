@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from typing import Annotated, Any, TypedDict
 
@@ -44,9 +45,96 @@ class AgentState(TypedDict):
     rag_context: list[dict[str, Any]]
     generated_attachments: list[dict[str, Any]]
     profile_updated: bool
+    tools_called: list[str]
+    action_retries: int
     trace: list[dict[str, Any]]
     iterations: int
     blocked: bool
+
+
+MUTATION_CLAIM_RULES: list[tuple[str, str, re.Pattern[str]]] = [
+    (
+        "task_add_comment",
+        "add a task comment",
+        re.compile(
+            r"(?:добавил[аи]?|оставил[аи]?|написал[аи]?)\s+комментари[йя]|комментари[йя]\s*#\d+|added\s+(?:a\s+)?comment",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "update_my_profile",
+        "update the user's profile",
+        re.compile(
+            r"(?:обновил[аи]?|изменил[аи]?|поменял[аи]?)\s+(?:вашу?\s+)?(?:профиль|должность|позицию|отдел|био|аватар)|updated\s+(?:your\s+)?(?:profile|position|department|bio)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "task_create",
+        "create a task",
+        re.compile(
+            r"(?:создал[аи]?)\s+(?:новую\s+)?задачу|задача\s*#\d+\s+создана|created\s+(?:a\s+)?(?:new\s+)?task",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "task_update",
+        "update a task",
+        re.compile(
+            r"(?:обновил[аи]?|изменил[аи]?|перенесл[аи]?)\s+задачу|статус\s+задачи\s*#\d+\s+(?:обновлён|изменён)|updated\s+task",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "task_delete_comment",
+        "delete a comment",
+        re.compile(
+            r"(?:удалил[аи]?)\s+комментари[йя]|deleted\s+(?:the\s+)?comment",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "dm_send_message",
+        "send a direct message to a colleague",
+        re.compile(
+            r"(?:отправил[аи]?|написал[аи]?)\s+(?:сообщение|в\s+личные|в\s+лс|коллеге|пользователю)|sent\s+(?:a\s+)?(?:direct\s+)?message",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "dm_forward_message",
+        "forward a direct message to a colleague",
+        re.compile(
+            r"(?:переслал[аи]?)\s+сообщение|forwarded\s+(?:the\s+)?message",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "dm_edit_message",
+        "edit a direct message",
+        re.compile(
+            r"(?:отредактировал[аи]?|изменил[аи]?)\s+сообщение|edited\s+(?:the\s+)?message",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "dm_delete_message",
+        "delete a direct message",
+        re.compile(
+            r"(?:удалил[аи]?)\s+сообщение|deleted\s+(?:the\s+)?message",
+            re.IGNORECASE,
+        ),
+    ),
+]
+
+
+def _detect_unverified_mutation_claim(text: str, tools_called: list[str]) -> tuple[str, str] | None:
+    """Return (tool_name, action_desc) if the reply claims a mutation whose tool was not called."""
+    called = set(tools_called)
+    for tool_name, action_desc, pattern in MUTATION_CLAIM_RULES:
+        if tool_name not in called and pattern.search(text):
+            return tool_name, action_desc
+    return None
 
 
 async def run_agent_graph(
@@ -198,6 +286,7 @@ async def run_agent_graph(
         discovered_attachments: list[dict[str, Any]] = []
         generated_attachments = list(state.get("generated_attachments", []))
         profile_updated = bool(state.get("profile_updated", False))
+        tools_called = list(state.get("tools_called", []))
 
         if not isinstance(last_message, AIMessage) or not last_message.tool_calls:
             return {"messages": [], "trace": trace}
@@ -273,11 +362,22 @@ async def run_agent_graph(
                     continue
 
             try:
-                # Security: force-inject verified JWT user_id / username for profile & comment ownership
+                # Security: force-inject verified JWT user_id / username for profile, comment, and DM ownership
                 if tc_name in {"get_my_profile", "update_my_profile", "analyze_my_profile_photo"}:
                     validated_args["user_id"] = state["user_id"]
                 if tc_name == "task_delete_comment":
                     validated_args["author_username"] = state["username"]
+                if tc_name in {
+                    "dm_list_conversations",
+                    "dm_get_messages",
+                    "dm_edit_message",
+                    "dm_delete_message",
+                    "dm_react_message",
+                    "dm_forward_message",
+                }:
+                    validated_args["username"] = state["username"]
+                if tc_name == "dm_send_message":
+                    validated_args["sender_username"] = state["username"]
 
                 output = await tool.ainvoke(validated_args)
                 duration_ms = round((time.perf_counter() - started) * 1000, 1)
@@ -286,12 +386,13 @@ async def run_agent_graph(
                 except Exception:
                     parsed_output = output
 
-                if tc_name.startswith("task_") or tc_name == "analyze_my_profile_photo":
+                if tc_name.startswith("task_") or tc_name.startswith("dm_") or tc_name == "analyze_my_profile_photo":
                     discovered_attachments.extend(
                         extract_attachments_from_tool_output(parsed_output)
                     )
                 if tc_name == "update_my_profile":
                     profile_updated = True
+                tools_called.append(tc_name)
                 if tc_name == "generate_images" and isinstance(parsed_output, dict):
                     for img in parsed_output.get("images", []):
                         if isinstance(img, dict) and img.get("url") and len(generated_attachments) < 2:
@@ -345,6 +446,40 @@ async def run_agent_graph(
             "trace": trace,
             "generated_attachments": generated_attachments[:2],
             "profile_updated": profile_updated,
+            "tools_called": tools_called,
+        }
+
+    async def action_retry_node(state: AgentState) -> dict[str, Any]:
+        last_msg = state["messages"][-1]
+        content = last_msg.content if isinstance(last_msg.content, str) else str(last_msg.content)
+        claim = _detect_unverified_mutation_claim(content, state.get("tools_called", []))
+        tool_hint = claim[0] if claim else "the required tool"
+        action_desc = claim[1] if claim else "perform that action"
+        logger.warning(
+            "Detected unverified mutation claim without tool call (%s); forcing retry",
+            tool_hint,
+        )
+        trace = list(state.get("trace", []))
+        trace.append(
+            {
+                "step": len(trace) + 1,
+                "node": "action_verification",
+                "status": "retry",
+                "details": {"expected_tool": tool_hint, "reason": "claimed_without_tool_call"},
+            }
+        )
+        correction = HumanMessage(
+            content=(
+                f"[System verification]: You claimed you completed an action ({action_desc}), "
+                f"but you did NOT call `{tool_hint}` in this turn. "
+                f"Do NOT fabricate IDs or claim success without executing the tool. "
+                f"Call `{tool_hint}` right now with the required arguments."
+            )
+        )
+        return {
+            "messages": [correction],
+            "action_retries": state.get("action_retries", 0) + 1,
+            "trace": trace,
         }
 
     async def output_guardrail_node(state: AgentState) -> dict[str, Any]:
@@ -362,6 +497,11 @@ async def run_agent_graph(
         last_message = state["messages"][-1]
         if isinstance(last_message, AIMessage) and last_message.tool_calls:
             return "tools_executor"
+        content = last_message.content if isinstance(last_message.content, str) else str(last_message.content)
+        if state.get("action_retries", 0) < 1 and _detect_unverified_mutation_claim(
+            content, state.get("tools_called", [])
+        ):
+            return "action_retry"
         return "output_guardrail"
 
     builder = StateGraph(AgentState)
@@ -369,6 +509,7 @@ async def run_agent_graph(
     builder.add_node("rag_retrieve", rag_retrieve_node)
     builder.add_node("agent_llm", agent_llm_node)
     builder.add_node("tools_executor", tools_executor_node)
+    builder.add_node("action_retry", action_retry_node)
     builder.add_node("output_guardrail", output_guardrail_node)
 
     builder.add_edge(START, "input_guardrail")
@@ -381,9 +522,14 @@ async def run_agent_graph(
     builder.add_conditional_edges(
         "agent_llm",
         should_continue,
-        {"tools_executor": "tools_executor", "output_guardrail": "output_guardrail"},
+        {
+            "tools_executor": "tools_executor",
+            "action_retry": "action_retry",
+            "output_guardrail": "output_guardrail",
+        },
     )
     builder.add_edge("tools_executor", "agent_llm")
+    builder.add_edge("action_retry", "agent_llm")
     builder.add_edge("output_guardrail", END)
 
     graph = builder.compile()
@@ -407,6 +553,8 @@ async def run_agent_graph(
             "rag_context": [],
             "generated_attachments": [],
             "profile_updated": False,
+            "tools_called": [],
+            "action_retries": 0,
             "trace": [],
             "iterations": 0,
             "blocked": False,

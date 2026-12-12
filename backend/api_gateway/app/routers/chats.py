@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.auth import get_current_user
 from app.clients import service_clients
@@ -206,3 +208,48 @@ async def toggle_message_reaction(
         {"emoji": body.emoji},
     )
     return ChatMessageOut(**updated)
+
+
+@router.get("/{chat_id}/attachments")
+async def list_chat_attachments(
+    chat_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return await _chat_req(
+        "GET",
+        f"/chats/{chat_id}/attachments?limit={limit}&offset={offset}",
+        current_user.id,
+    )
+
+
+@router.get("/{chat_id}/search")
+async def search_chat_messages(
+    chat_id: str,
+    q: str = Query(default=""),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    from urllib.parse import quote
+
+    return await _chat_req(
+        "GET",
+        f"/chats/{chat_id}/search?q={quote(q)}",
+        current_user.id,
+    )
+
+
+@router.get("/{chat_id}/info")
+async def get_chat_info(
+    chat_id: str,
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return await _chat_req("GET", f"/chats/{chat_id}/info", current_user.id)
+
+
+@router.get("/{chat_id}/links")
+async def list_chat_links(
+    chat_id: str,
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return await _chat_req("GET", f"/chats/{chat_id}/links", current_user.id)

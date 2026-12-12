@@ -344,4 +344,129 @@ export class ChatsService {
     const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), startIdx, endIdx);
     return rawItems.map((item) => JSON.parse(item) as ChatMessageRecord);
   }
+
+  async listAttachments(userId: number, chatId: string, limit = 20, offset = 0) {
+    const chat = await this.getChat(userId, chatId);
+    if (!chat) {
+      throw new NotFoundException("Chat not found");
+    }
+    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    const all: Array<{
+      url: string;
+      contentType: string;
+      sha256: string;
+      message_id: string;
+      role: "user" | "assistant";
+      created_at: string;
+    }> = [];
+    for (const raw of rawItems) {
+      const msg = JSON.parse(raw) as ChatMessageRecord;
+      for (const att of msg.attachments || []) {
+        all.push({
+          url: att.url,
+          contentType: att.contentType,
+          sha256: att.sha256,
+          message_id: msg.id,
+          role: msg.role,
+          created_at: msg.created_at,
+        });
+      }
+    }
+    all.reverse();
+    const safeLimit = Math.max(1, Math.min(limit || 20, 100));
+    const safeOffset = Math.max(0, offset || 0);
+    const items = all.slice(safeOffset, safeOffset + safeLimit);
+    return {
+      total: all.length,
+      has_more: safeOffset + items.length < all.length,
+      items,
+    };
+  }
+
+  async searchMessages(userId: number, chatId: string, query: string) {
+    const chat = await this.getChat(userId, chatId);
+    if (!chat) {
+      throw new NotFoundException("Chat not found");
+    }
+    const q = (query || "").trim().toLowerCase();
+    if (!q) {
+      return { total: 0, items: [] };
+    }
+    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    const matches: ChatMessageRecord[] = [];
+    for (const raw of rawItems) {
+      const msg = JSON.parse(raw) as ChatMessageRecord;
+      if ((msg.content || "").toLowerCase().includes(q)) {
+        matches.push(msg);
+      }
+    }
+    matches.reverse();
+    return { total: matches.length, items: matches.slice(0, 100) };
+  }
+
+  async getChatInfo(userId: number, chatId: string) {
+    const chat = await this.getChat(userId, chatId);
+    if (!chat) {
+      throw new NotFoundException("Chat not found");
+    }
+    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    let totalAttachments = 0;
+    const taskIds = new Set<number>();
+    const urls = new Set<string>();
+    let firstAt: string | null = null;
+    let lastAt: string | null = null;
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const msg = JSON.parse(rawItems[i]) as ChatMessageRecord;
+      if (i === 0) firstAt = msg.created_at;
+      lastAt = msg.created_at;
+      totalAttachments += (msg.attachments || []).length;
+      const text = msg.content || "";
+      for (const m of text.matchAll(/(?:\/board\?[^\s)]*\btask=|Задача\s*#|Задачу\s*#|Task\s*#|TASK-)(\d+)/gi)) {
+        taskIds.add(Number(m[1]));
+      }
+      for (const m of text.matchAll(/https?:\/\/[^\s)]+/gi)) {
+        urls.add(m[0]);
+      }
+    }
+
+    return {
+      total_messages: rawItems.length,
+      total_attachments: totalAttachments,
+      total_links: taskIds.size + urls.size,
+      first_message_at: firstAt,
+      last_message_at: lastAt,
+    };
+  }
+
+  async listLinks(userId: number, chatId: string) {
+    const chat = await this.getChat(userId, chatId);
+    if (!chat) {
+      throw new NotFoundException("Chat not found");
+    }
+    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    const taskMap = new Map<number, { id: number; message_id: string; created_at: string }>();
+    const urlMap = new Map<string, { url: string; message_id: string; created_at: string }>();
+
+    for (const raw of rawItems) {
+      const msg = JSON.parse(raw) as ChatMessageRecord;
+      const text = msg.content || "";
+      for (const m of text.matchAll(/(?:\/board\?[^\s)]*\btask=|Задача\s*#|Задачу\s*#|Task\s*#|TASK-)(\d+)/gi)) {
+        const id = Number(m[1]);
+        if (Number.isInteger(id) && id > 0) {
+          taskMap.set(id, { id, message_id: msg.id, created_at: msg.created_at });
+        }
+      }
+      for (const m of text.matchAll(/https?:\/\/[^\s)]+/gi)) {
+        const url = m[0];
+        if (!urlMap.has(url)) {
+          urlMap.set(url, { url, message_id: msg.id, created_at: msg.created_at });
+        }
+      }
+    }
+
+    const tasks = Array.from(taskMap.values()).reverse();
+    const urls = Array.from(urlMap.values()).reverse();
+    return { total: tasks.length + urls.length, tasks, urls };
+  }
 }

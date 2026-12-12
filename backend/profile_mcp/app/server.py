@@ -61,7 +61,7 @@ async def update_my_profile(
     bio: Optional[str] = None,
     avatar_url: Optional[str] = None,
 ) -> str:
-    """Update ONLY the active user's own profile fields (position, department, bio, username, avatar_url)."""
+    """Update ONLY the active user's own profile fields: position (job title), department, bio, username, avatar_url."""
     body = {
         k: v
         for k, v in {
@@ -73,6 +73,11 @@ async def update_my_profile(
         }.items()
         if v is not None
     }
+    if not body:
+        return json.dumps(
+            {"error": "At least one profile field (username, position, department, bio, avatar_url) must be provided."},
+            ensure_ascii=False,
+        )
     return await profile_client.request_text(
         "PATCH",
         "/profile",

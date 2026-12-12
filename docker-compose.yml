@@ -158,6 +158,35 @@ services:
       - profile_service
     restart: unless-stopped
 
+  dm_service:
+    build:
+      context: ./backend
+      dockerfile: dm_service/Dockerfile
+    container_name: ai-rag-dm-service
+    environment:
+      PORT: "3005"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
+    ports:
+      - "3006:3005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  dm_mcp:
+    build:
+      context: ./backend
+      dockerfile: dm_mcp/Dockerfile
+    container_name: ai-rag-dm-mcp
+    environment:
+      PORT: "8023"
+      DM_SERVICE_URL: http://dm_service:3005
+    ports:
+      - "8023:8023"
+    depends_on:
+      - dm_service
+    restart: unless-stopped
+
   image_gen_service:
     build:
       context: ./backend
@@ -189,6 +218,7 @@ services:
       CHAT_SERVICE_URL: http://chat_service:3001
       TASK_SERVICE_URL: http://task_service:3002
       PROFILE_SERVICE_URL: http://profile_service:3003
+      DM_SERVICE_URL: http://dm_service:3005
       WHISPER_URL: http://whisper:8000
     ports:
       - "8010:8010"
@@ -223,6 +253,7 @@ services:
       TASK_MCP_URL: http://task_mcp:8020/mcp
       DOCS_MCP_URL: http://docs_mcp:8021/mcp
       PROFILE_MCP_URL: http://profile_mcp:8022/mcp
+      DM_MCP_URL: http://dm_mcp:8023/mcp
       LM_STUDIO_BASE_URL: http://host.docker.internal:1234/v1
     extra_hosts:
       - "host.docker.internal:host-gateway"
