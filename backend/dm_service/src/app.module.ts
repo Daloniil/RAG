@@ -5,22 +5,19 @@ import { DmGateway } from "./dm.gateway";
 import { DmService } from "./dm.service";
 import { DmMessageEntity } from "./entities/dm-message.entity";
 import { UserEntity } from "./entities/user.entity";
+import { EventsConsumer } from "./events.consumer";
 import { HealthController } from "./health/health.controller";
-import { getPostgresUrl } from "./shared/config/database.config";
+import { WriteBehindService } from "./write-behind.service";
+import { getTypeOrmPostgresConfig } from "./shared/config/database.config";
 import { RequestLoggerMiddleware } from "./shared/middleware/request-logger.middleware";
 
 @Module({
   imports: [
-    TypeOrmModule.forRoot({
-      type: "postgres",
-      url: getPostgresUrl(),
-      entities: [DmMessageEntity, UserEntity],
-      synchronize: false,
-    }),
+    TypeOrmModule.forRoot(getTypeOrmPostgresConfig([DmMessageEntity, UserEntity])),
     TypeOrmModule.forFeature([DmMessageEntity, UserEntity]),
   ],
   controllers: [HealthController, DmController],
-  providers: [DmGateway, DmService],
+  providers: [DmGateway, DmService, EventsConsumer, WriteBehindService],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

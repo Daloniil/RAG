@@ -90,7 +90,6 @@ class ChatMessageOut(BaseModel):
     role: str
     content: str
     attachments: list[AttachmentItem] = Field(default_factory=list)
-    trace_json: list[dict[str, Any]] | None = None
     created_at: str
     edited_at: str | None = None
     reply_to: ReplyPreviewOut | None = None
@@ -109,7 +108,6 @@ class ChatResponse(BaseModel):
     user_message: ChatMessageOut
     assistant_message: ChatMessageOut
     profile_updated: bool = False
-    trace: list[dict[str, Any]]
 
 
 class TaskOut(BaseModel):

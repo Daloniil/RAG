@@ -9,6 +9,11 @@ from app.config import settings
 from shared.database import Base, IndexedDocument, create_db_session_factory
 
 engine, AsyncSessionLocal = create_db_session_factory(settings.DATABASE_URL)
+read_engine, ReadSessionLocal = (
+    create_db_session_factory(settings.DATABASE_READ_URL)
+    if settings.DATABASE_READ_URL.strip()
+    else (engine, AsyncSessionLocal)
+)
 
 
 class User(Base):
@@ -72,4 +77,9 @@ async def init_db() -> None:
 
 async def get_db() -> AsyncSession:
     async with AsyncSessionLocal() as session:
+        yield session
+
+
+async def get_read_db() -> AsyncSession:
+    async with ReadSessionLocal() as session:
         yield session

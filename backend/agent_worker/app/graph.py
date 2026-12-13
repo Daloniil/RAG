@@ -19,9 +19,9 @@ from pydantic import ValidationError
 
 from app.config import settings
 from app.guardrails import (
-    build_guard_llm,
     evaluate_input_guardrail,
     evaluate_output_guardrail,
+    wrap_untrusted_tool_output,
 )
 from app.mcp_client import load_mcp_tools
 from app.media import (
@@ -161,11 +161,9 @@ async def run_agent_graph(
         temperature=0.2,
     ).bind_tools(tools)
 
-    guard_llm = build_guard_llm()
-
     async def input_guardrail_node(state: AgentState) -> dict[str, Any]:
         trace = list(state.get("trace", []))
-        blocked, refusal_text, entry = await evaluate_input_guardrail(user_message, guard_llm)
+        blocked, refusal_text, entry = await evaluate_input_guardrail(user_message)
         trace.append({"step": len(trace) + 1, **entry})
         if blocked and refusal_text:
             return {"blocked": True, "messages": [AIMessage(content=refusal_text)], "trace": trace}
@@ -412,7 +410,8 @@ async def run_agent_graph(
                         },
                     }
                 )
-                tool_messages.append(ToolMessage(content=str(output), tool_call_id=tc_id))
+                safe_tool_content = wrap_untrusted_tool_output(tc_name, str(output))
+                tool_messages.append(ToolMessage(content=safe_tool_content, tool_call_id=tc_id))
             except Exception as exc:
                 logger.error("Tool '%s' execution error: %s", tc_name, exc)
                 duration_ms = round((time.perf_counter() - started) * 1000, 1)

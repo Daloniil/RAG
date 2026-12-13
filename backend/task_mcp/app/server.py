@@ -146,5 +146,11 @@ async def task_delete_comment(
     )
 
 
+@mcp.tool()
+async def task_delete(task_id: int) -> str:
+    """Delete a global Kanban task by its numeric ID."""
+    return await task_client.request_text("DELETE", f"/tasks/{task_id}")
+
+
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")

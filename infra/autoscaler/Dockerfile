@@ -1,0 +1,9 @@
+FROM python:3.12-alpine
+
+RUN apk add --no-cache docker-cli docker-cli-compose \
+    && pip install --no-cache-dir httpx
+
+WORKDIR /app
+COPY autoscaler.py .
+
+CMD ["python", "-u", "autoscaler.py"]

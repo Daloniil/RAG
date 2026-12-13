@@ -20,7 +20,6 @@ export interface ChatMessageRecord {
   role: "user" | "assistant";
   content: string;
   attachments?: AttachmentRecord[];
-  trace_json?: unknown[] | null;
   created_at: string;
   edited_at?: string | null;
   reply_to?: ReplyPreview | null;
@@ -82,7 +81,7 @@ export class ChatsService {
   }
 
   async listChats(userId: number): Promise<ChatSessionRecord[]> {
-    const rawMap = await this.redis.client.hgetall(this.chatsKey(userId));
+    const rawMap = await this.redis.readClient.hgetall(this.chatsKey(userId));
     const chats = Object.values(rawMap)
       .map((v) => JSON.parse(v) as ChatSessionRecord)
       .filter((c) => c.type !== "ephemeral");
@@ -91,7 +90,7 @@ export class ChatsService {
   }
 
   async getChat(userId: number, chatId: string): Promise<ChatSessionRecord | null> {
-    const raw = await this.redis.client.hget(this.chatsKey(userId), chatId);
+    const raw = await this.redis.readClient.hget(this.chatsKey(userId), chatId);
     return raw ? (JSON.parse(raw) as ChatSessionRecord) : null;
   }
 
@@ -138,7 +137,7 @@ export class ChatsService {
     }
 
     const key = this.messagesKey(userId, chatId);
-    const total = await this.redis.client.llen(key);
+    const total = await this.redis.readClient.llen(key);
     if (total === 0) {
       return { messages: [], has_more: false, next_cursor: null, total: 0 };
     }
@@ -148,7 +147,7 @@ export class ChatsService {
 
     if (beforeId) {
       // Scan backwards in chunks or full list to locate cursor index
-      const allRaw = await this.redis.client.lrange(key, 0, -1);
+      const allRaw = await this.redis.readClient.lrange(key, 0, -1);
       const foundIdx = allRaw.findIndex((raw) => (JSON.parse(raw) as ChatMessageRecord).id === beforeId);
       if (foundIdx === -1) {
         return { messages: [], has_more: false, next_cursor: null, total };
@@ -172,7 +171,7 @@ export class ChatsService {
     }
 
     const startIdx = Math.max(0, total - safeLimit);
-    const rawItems = await this.redis.client.lrange(key, startIdx, endIdx);
+    const rawItems = await this.redis.readClient.lrange(key, startIdx, endIdx);
     const messages = rawItems.map((item) => {
       const parsed = JSON.parse(item) as ChatMessageRecord;
       parsed.reactions = normalizeReactionsMap(parsed.reactions);
@@ -192,7 +191,7 @@ export class ChatsService {
     if (!chat) {
       throw new NotFoundException("Chat not found");
     }
-    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    const rawItems = await this.redis.readClient.lrange(this.messagesKey(userId, chatId), 0, -1);
     return rawItems.map((item) => {
       const parsed = JSON.parse(item) as ChatMessageRecord;
       parsed.reactions = normalizeReactionsMap(parsed.reactions);
@@ -207,7 +206,6 @@ export class ChatsService {
       role: "user" | "assistant";
       content: string;
       attachments?: AttachmentRecord[];
-      trace_json?: unknown[] | null;
       reply_to_id?: string | null;
     }
   ): Promise<ChatMessageRecord> {
@@ -237,7 +235,6 @@ export class ChatsService {
       role: input.role,
       content: input.content,
       attachments: safeAttachments,
-      trace_json: input.trace_json ?? null,
       created_at: nowIso,
       edited_at: null,
       reply_to: replyTo,
@@ -350,7 +347,7 @@ export class ChatsService {
     if (!chat) {
       throw new NotFoundException("Chat not found");
     }
-    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    const rawItems = await this.redis.readClient.lrange(this.messagesKey(userId, chatId), 0, -1);
     const all: Array<{
       url: string;
       contentType: string;
@@ -392,7 +389,7 @@ export class ChatsService {
     if (!q) {
       return { total: 0, items: [] };
     }
-    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    const rawItems = await this.redis.readClient.lrange(this.messagesKey(userId, chatId), 0, -1);
     const matches: ChatMessageRecord[] = [];
     for (const raw of rawItems) {
       const msg = JSON.parse(raw) as ChatMessageRecord;
@@ -409,7 +406,7 @@ export class ChatsService {
     if (!chat) {
       throw new NotFoundException("Chat not found");
     }
-    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    const rawItems = await this.redis.readClient.lrange(this.messagesKey(userId, chatId), 0, -1);
     let totalAttachments = 0;
     const taskIds = new Set<number>();
     const urls = new Set<string>();
@@ -444,7 +441,7 @@ export class ChatsService {
     if (!chat) {
       throw new NotFoundException("Chat not found");
     }
-    const rawItems = await this.redis.client.lrange(this.messagesKey(userId, chatId), 0, -1);
+    const rawItems = await this.redis.readClient.lrange(this.messagesKey(userId, chatId), 0, -1);
     const taskMap = new Map<number, { id: number; message_id: string; created_at: string }>();
     const urlMap = new Map<string, { url: string; message_id: string; created_at: string }>();
 

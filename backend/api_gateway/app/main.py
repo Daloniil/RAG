@@ -1,3 +1,4 @@
+import random
 import time
 from contextlib import asynccontextmanager
 
@@ -17,7 +18,6 @@ from app.routers import (
     chats_router,
     dm_router,
     health_router,
-    inspector_router,
     profile_router,
 )
 
@@ -71,7 +71,7 @@ async def request_logging_middleware(request: Request, call_next):
         logger.error("%s %s -> %d (%.1fms)", request.method, path, response.status_code, elapsed_ms)
     elif response.status_code >= 400:
         logger.warning("%s %s -> %d (%.1fms)", request.method, path, response.status_code, elapsed_ms)
-    elif path != "/api/health":
+    elif path != "/api/health" and (elapsed_ms > 100.0 or random.random() < 0.05):
         logger.info("%s %s -> %d (%.1fms)", request.method, path, response.status_code, elapsed_ms)
     return response
 
@@ -80,6 +80,5 @@ app.include_router(audio_router)
 app.include_router(auth_router)
 app.include_router(profile_router)
 app.include_router(chats_router)
-app.include_router(inspector_router)
 app.include_router(board_router)
 app.include_router(dm_router)

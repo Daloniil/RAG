@@ -29,6 +29,12 @@ export class DmMessageEntity {
   @PrimaryGeneratedColumn()
   id!: number;
 
+  @Column({ type: "integer", nullable: true })
+  sender_id!: number | null;
+
+  @Column({ type: "integer", nullable: true })
+  recipient_id!: number | null;
+
   @Column({ type: "varchar", length: 64 })
   sender_username!: string;
 

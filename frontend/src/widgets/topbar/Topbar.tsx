@@ -5,7 +5,6 @@ import {
   IconChat,
   IconKanban,
   IconLogout,
-  IconPanelRight,
   IconSparkles,
 } from "../../shared/ui/Icons";
 
@@ -17,10 +16,8 @@ interface TopbarProps {
 export function Topbar({ onSelectChatView, onLogout }: TopbarProps) {
   const user = useAuthStore((s) => s.user);
   const pageView = useUiStore((s) => s.pageView);
-  const showInspector = useUiStore((s) => s.showInspector);
   const setPageView = useUiStore((s) => s.setPageView);
   const setShowProfileModal = useUiStore((s) => s.setShowProfileModal);
-  const toggleInspector = useUiStore((s) => s.toggleInspector);
   const dmUnreadTotal = useDmStore((s) => s.unreadTotal);
 
   if (!user) return null;
@@ -72,18 +69,6 @@ export function Topbar({ onSelectChatView, onLogout }: TopbarProps) {
       </div>
 
       <div className="user-area">
-        {pageView === "chat" && (
-          <button
-            type="button"
-            className={`ghost-btn ${showInspector ? "active" : ""}`}
-            onClick={toggleInspector}
-            aria-pressed={showInspector}
-          >
-            <IconPanelRight size={15} />
-            <span>Инспектор</span>
-          </button>
-        )}
-
         <button
           type="button"
           className="user-chip"

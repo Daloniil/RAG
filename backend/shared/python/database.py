@@ -26,6 +26,11 @@ class IndexedDocument(Base):
 
 
 def create_db_session_factory(database_url: str):
-    engine = create_async_engine(database_url, echo=False, pool_pre_ping=True)
+    engine = create_async_engine(
+        database_url,
+        echo=False,
+        pool_pre_ping=True,
+        connect_args={"statement_cache_size": 0},
+    )
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     return engine, session_factory

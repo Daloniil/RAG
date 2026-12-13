@@ -49,5 +49,23 @@ async def update_company_doc(file_path: str, content: str) -> str:
     return json.dumps(res, ensure_ascii=False)
 
 
+@mcp.tool()
+async def create_company_doc(file_path: str, content: str) -> str:
+    """Create a new .docx company document on disk and automatically index it in Pinecone."""
+    _validate_docx_path(file_path)
+    if len(content.strip()) < 10:
+        raise ValueError("content must be at least 10 characters")
+    res = await docs_client.sync_rpc("create_doc", {"file_path": file_path, "content": content})
+    return json.dumps(res, ensure_ascii=False)
+
+
+@mcp.tool()
+async def delete_company_doc(file_path: str) -> str:
+    """Delete a .docx company document from disk and remove its vectors from Pinecone."""
+    _validate_docx_path(file_path)
+    res = await docs_client.sync_rpc("delete_doc", {"file_path": file_path})
+    return json.dumps(res, ensure_ascii=False)
+
+
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")

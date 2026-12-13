@@ -49,7 +49,6 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   attachments?: ChatAttachment[];
-  trace_json?: TraceStep[] | null;
   created_at: string;
   edited_at?: string | null;
   reply_to?: ReplyPreview | null;
@@ -61,7 +60,6 @@ export interface ChatResponse {
   user_message: ChatMessage;
   assistant_message: ChatMessage;
   profile_updated?: boolean;
-  trace: TraceStep[];
 }
 
 export interface PaginatedMessages {

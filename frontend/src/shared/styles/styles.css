@@ -637,16 +637,7 @@ select:focus-visible,
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 264px 1fr 440px;
-  transition: grid-template-columns 0.18s ease;
-}
-
-.workspace.inspector-hidden {
   grid-template-columns: 264px 1fr;
-}
-
-.workspace.inspector-wide {
-  grid-template-columns: 240px 1fr 620px;
 }
 
 /* Chats Sidebar */

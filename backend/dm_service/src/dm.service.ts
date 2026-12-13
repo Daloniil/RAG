@@ -6,8 +6,11 @@ import {
   OnModuleInit,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
+import Redis, { Cluster } from "ioredis";
+import { L1Cache } from "./shared/cache/l1-cache";
 import { DataSource, Repository } from "typeorm";
 import { DmGateway } from "./dm.gateway";
+import { WriteBehindService } from "./write-behind.service";
 import {
   DmAttachment,
   DmMessageEntity,
@@ -78,13 +81,27 @@ export class DmService implements OnModuleInit {
     @InjectRepository(UserEntity)
     private readonly userRepo: Repository<UserEntity>,
     private readonly dataSource: DataSource,
-    private readonly gateway: DmGateway
+    private readonly gateway: DmGateway,
+    private readonly writeBehind: WriteBehindService
   ) {}
 
   async onModuleInit() {
     await this.dataSource.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY,
+        username VARCHAR(64) UNIQUE NOT NULL,
+        email VARCHAR(255) NOT NULL DEFAULT '',
+        avatar_url TEXT NULL,
+        position VARCHAR(120) NULL,
+        department VARCHAR(120) NULL,
+        bio TEXT NULL
+      );
+    `);
+    await this.dataSource.query(`
       CREATE TABLE IF NOT EXISTS dm_messages (
         id SERIAL PRIMARY KEY,
+        sender_id INTEGER NULL,
+        recipient_id INTEGER NULL,
         sender_username VARCHAR(64) NOT NULL,
         recipient_username VARCHAR(64) NOT NULL,
         content TEXT NOT NULL DEFAULT '',
@@ -114,10 +131,96 @@ export class DmService implements OnModuleInit {
     await this.dataSource.query(
       `ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ NULL;`
     );
+    await this.dataSource.query(
+      `ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS sender_id INTEGER NULL;`
+    );
+    await this.dataSource.query(
+      `ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS recipient_id INTEGER NULL;`
+    );
+    await this.dataSource.query(`
+      UPDATE dm_messages m
+      SET sender_id = u.id
+      FROM users u
+      WHERE m.sender_id IS NULL AND LOWER(m.sender_username) = LOWER(u.username);
+    `);
+    await this.dataSource.query(`
+      UPDATE dm_messages m
+      SET recipient_id = u.id
+      FROM users u
+      WHERE m.recipient_id IS NULL AND LOWER(m.recipient_username) = LOWER(u.username);
+    `);
+    await this.dataSource.query(`
+      CREATE INDEX IF NOT EXISTS idx_users_lower_username
+      ON users (LOWER(username));
+    `);
+    await this.dataSource.query(`
+      CREATE INDEX IF NOT EXISTS idx_dm_messages_ids_pair
+      ON dm_messages (LEAST(sender_id, recipient_id), GREATEST(sender_id, recipient_id), created_at DESC, id DESC);
+    `);
+    await this.dataSource.query(`
+      CREATE INDEX IF NOT EXISTS idx_dm_messages_recipient_unread
+      ON dm_messages (recipient_id, sender_id)
+      WHERE read_at IS NULL;
+    `);
     await this.dataSource.query(`
       CREATE INDEX IF NOT EXISTS idx_dm_messages_pair
       ON dm_messages (sender_username, recipient_username, created_at);
     `);
+    this.initRedis();
+  }
+
+  private redisWrite: Redis | Cluster | null = null;
+  private redisRead: Redis | Cluster | null = null;
+  private readonly l1Cache = new L1Cache(5000, 2000);
+
+  private initRedis() {
+    const clusterRaw = (process.env.REDIS_CLUSTER_NODES || "").trim();
+    if (clusterRaw) {
+      const nodes = clusterRaw
+        .split(",")
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .map((item) => {
+          const [host, portStr] = item.split(":");
+          return { host, port: Number(portStr || 6379) };
+        });
+      this.redisWrite = new Redis.Cluster(nodes, {
+        scaleReads: "slave",
+        redisOptions: { maxRetriesPerRequest: 1 },
+      });
+      this.redisRead = this.redisWrite;
+      this.redisWrite.on("error", () => {});
+      return;
+    }
+
+    const url = process.env.REDIS_URL;
+    if (!url) return;
+    const readUrl = process.env.REDIS_READ_URL || url;
+    this.redisWrite = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    this.redisRead =
+      readUrl === url
+        ? this.redisWrite
+        : new Redis(readUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    this.redisWrite.on("error", () => {});
+    this.redisRead.on("error", () => {});
+  }
+
+  private pairCacheKey(aId: number, bId: number): string {
+    const minId = Math.min(aId, bId);
+    const maxId = Math.max(aId, bId);
+    return `cache:dm:pair:{${minId}:${maxId}}:50`;
+  }
+
+  private async invalidatePairCache(aId?: number | null, bId?: number | null) {
+    if (!aId || !bId) return;
+    const key = this.pairCacheKey(aId, bId);
+    this.l1Cache.del(key);
+    if (!this.redisWrite) return;
+    try {
+      await this.redisWrite.del(key);
+    } catch {
+      // fail open
+    }
   }
 
   private async resolveUser(username: string): Promise<UserEntity> {
@@ -125,53 +228,100 @@ export class DmService implements OnModuleInit {
     if (!clean) {
       throw new BadRequestException("Username is required");
     }
-    const users = await this.userRepo.find({
-      select: ["id", "username", "email", "avatar_url", "position", "department"],
-    });
-    const matched = users.find((u) => u.username.toLowerCase() === clean.toLowerCase());
+    const matched = await this.userRepo
+      .createQueryBuilder("u")
+      .select(["u.id", "u.username", "u.email", "u.avatar_url", "u.position", "u.department"])
+      .where("LOWER(u.username) = LOWER(:clean)", { clean })
+      .getOne();
     if (!matched) {
       throw new NotFoundException(`User '${clean}' not found`);
     }
     return matched;
   }
 
-  async listConversations(currentUsername: string) {
-    const me = await this.resolveUser(currentUsername);
-    const allUsers = await this.userRepo.find({
-      select: ["id", "username", "email", "avatar_url", "position", "department"],
-      order: { username: "ASC" },
-    });
+  private async resolveMe(username: string, userId?: number): Promise<UserEntity> {
+    if (userId && Number.isInteger(userId) && userId > 0) {
+      const matched = await this.userRepo.findOne({
+        select: ["id", "username", "email", "avatar_url", "position", "department"],
+        where: { id: userId },
+      });
+      if (matched) return matched;
+    }
+    return this.resolveUser(username);
+  }
 
-    const myMessages = await this.dmRepo
-      .createQueryBuilder("m")
-      .where("m.sender_username = :me OR m.recipient_username = :me", { me: me.username })
-      .orderBy("m.created_at", "DESC")
-      .addOrderBy("m.id", "DESC")
-      .getMany();
-
-    const lastByPeer = new Map<string, DmMessageEntity>();
-    const unreadByPeer = new Map<string, number>();
-
-    for (const msg of myMessages) {
-      const peer = msg.sender_username === me.username ? msg.recipient_username : msg.sender_username;
-      if (!lastByPeer.has(peer)) {
-        lastByPeer.set(peer, msg);
+  async listConversations(currentUsername: string, currentUserId?: number) {
+    const me = await this.resolveMe(currentUsername, currentUserId);
+    let allUsers: UserEntity[] | null = null;
+    const l1Users = this.l1Cache.get("cache:dm:users");
+    if (l1Users) {
+      allUsers = JSON.parse(l1Users) as UserEntity[];
+    } else if (this.redisRead) {
+      try {
+        const cached = await this.redisRead.get("cache:dm:users");
+        if (cached) {
+          this.l1Cache.set("cache:dm:users", cached, 5000);
+          allUsers = JSON.parse(cached) as UserEntity[];
+        }
+      } catch {}
+    }
+    if (!allUsers) {
+      allUsers = await this.userRepo.find({
+        select: ["id", "username", "email", "avatar_url", "position", "department"],
+        order: { username: "ASC" },
+      });
+      const serialized = JSON.stringify(allUsers);
+      this.l1Cache.set("cache:dm:users", serialized, 5000);
+      if (this.redisWrite) {
+        this.redisWrite.set("cache:dm:users", serialized, "EX", 30).catch(() => {});
       }
-      if (msg.recipient_username === me.username && !msg.read_at) {
-        unreadByPeer.set(peer, (unreadByPeer.get(peer) || 0) + 1);
+    }
+
+    const lastRows: Array<DmMessageEntity & { peer_id: number }> = await this.dataSource.query(
+      `
+      SELECT DISTINCT ON (peer_id)
+        CASE WHEN m.sender_id = $1 THEN m.recipient_id ELSE m.sender_id END AS peer_id,
+        m.*
+      FROM dm_messages m
+      WHERE m.sender_id = $1 OR m.recipient_id = $1
+      ORDER BY peer_id, m.created_at DESC, m.id DESC
+      `,
+      [me.id]
+    );
+
+    const unreadRows: Array<{ peer_id: number; cnt: number }> = await this.dataSource.query(
+      `
+      SELECT sender_id AS peer_id, COUNT(*)::int AS cnt
+      FROM dm_messages
+      WHERE recipient_id = $1 AND read_at IS NULL
+      GROUP BY sender_id
+      `,
+      [me.id]
+    );
+
+    const lastByPeerId = new Map<number, DmMessageEntity>();
+    for (const row of lastRows) {
+      if (row.peer_id) {
+        lastByPeerId.set(Number(row.peer_id), row);
+      }
+    }
+    const unreadByPeerId = new Map<number, number>();
+    for (const row of unreadRows) {
+      if (row.peer_id) {
+        unreadByPeerId.set(Number(row.peer_id), Number(row.cnt));
       }
     }
 
     const conversations = allUsers
-      .filter((u) => u.username !== me.username)
+      .filter((u) => u.id !== me.id)
       .map((u) => ({
         username: u.username,
         email: u.email,
         avatar_url: u.avatar_url,
         position: u.position,
         department: u.department,
-        unread_count: unreadByPeer.get(u.username) || 0,
-        last_message: lastByPeer.get(u.username) || null,
+        unread_count: unreadByPeerId.get(u.id) || 0,
+        last_message: lastByPeerId.get(u.id) || null,
       }));
 
     conversations.sort((a, b) => {
@@ -184,16 +334,38 @@ export class DmService implements OnModuleInit {
     return conversations;
   }
 
-  async getMessages(currentUsername: string, peerUsername: string, limit = 50) {
-    const me = await this.resolveUser(currentUsername);
-    const peer = await this.resolveUser(peerUsername);
+  async getMessages(
+    currentUsername: string,
+    peerUsername: string,
+    limit = 50,
+    currentUserId?: number
+  ) {
+    const [me, peer] = await Promise.all([
+      this.resolveMe(currentUsername, currentUserId),
+      this.resolveUser(peerUsername),
+    ]);
     const safeLimit = Math.max(1, Math.min(Number(limit) || 50, 200));
+    const cacheKey = safeLimit === 50 ? this.pairCacheKey(me.id, peer.id) : null;
+
+    if (cacheKey) {
+      const l1 = this.l1Cache.get(cacheKey);
+      if (l1) return JSON.parse(l1);
+      if (this.redisRead) {
+        try {
+          const cached = await this.redisRead.get(cacheKey);
+          if (cached) {
+            this.l1Cache.set(cacheKey, cached, 3000);
+            return JSON.parse(cached);
+          }
+        } catch {}
+      }
+    }
 
     const rows = await this.dmRepo
       .createQueryBuilder("m")
       .where(
-        "(m.sender_username = :me AND m.recipient_username = :peer) OR (m.sender_username = :peer AND m.recipient_username = :me)",
-        { me: me.username, peer: peer.username }
+        "(m.sender_id = :meId AND m.recipient_id = :peerId) OR (m.sender_id = :peerId AND m.recipient_id = :meId)",
+        { meId: me.id, peerId: peer.id }
       )
       .orderBy("m.created_at", "DESC")
       .addOrderBy("m.id", "DESC")
@@ -201,7 +373,7 @@ export class DmService implements OnModuleInit {
       .getMany();
 
     rows.reverse();
-    return {
+    const result = {
       peer: {
         username: peer.username,
         email: peer.email,
@@ -211,24 +383,38 @@ export class DmService implements OnModuleInit {
       },
       messages: rows,
     };
+    if (cacheKey) {
+      const serialized = JSON.stringify(result);
+      this.l1Cache.set(cacheKey, serialized, 3000);
+      if (this.redisWrite) {
+        this.redisWrite.set(cacheKey, serialized, "EX", 20).catch(() => {});
+      }
+    }
+    return result;
   }
 
-  async markRead(currentUsername: string, peerUsername: string) {
-    const me = await this.resolveUser(currentUsername);
-    const peer = await this.resolveUser(peerUsername);
+  async markRead(currentUsername: string, peerUsername: string, currentUserId?: number) {
+    const [me, peer] = await Promise.all([
+      this.resolveMe(currentUsername, currentUserId),
+      this.resolveUser(peerUsername),
+    ]);
 
-    await this.dmRepo
-      .createQueryBuilder()
-      .update(DmMessageEntity)
-      .set({ read_at: () => "NOW()" })
-      .where("sender_username = :peer AND recipient_username = :me AND read_at IS NULL", {
-        peer: peer.username,
-        me: me.username,
-      })
-      .execute();
+    const queued = this.writeBehind.enqueueReadMark(me.id, peer.id);
+    if (!queued) {
+      await this.dmRepo
+        .createQueryBuilder()
+        .update(DmMessageEntity)
+        .set({ read_at: () => "NOW()" })
+        .where("sender_id = :peerId AND recipient_id = :meId AND read_at IS NULL", {
+          peerId: peer.id,
+          meId: me.id,
+        })
+        .execute();
+    }
 
+    await this.invalidatePairCache(me.id, peer.id);
     this.gateway.emitRead(me.username, peer.username);
-    return { ok: true };
+    return { ok: true, write_behind: queued };
   }
 
   private async resolveTaskRefs(taskIds: unknown, content = ""): Promise<DmTaskRef[]> {
@@ -240,16 +426,21 @@ export class DmService implements OnModuleInit {
     if (cleanIds.length === 0) return [];
 
     try {
-      const rows = await this.dataSource.query(
-        `SELECT id, title, status, priority FROM board_tasks WHERE id = ANY($1) ORDER BY id ASC`,
-        [cleanIds]
+      const taskServiceUrl = (process.env.TASK_SERVICE_URL || "http://lb:3002").replace(/\/$/, "");
+      const results = await Promise.all(
+        cleanIds.map(async (id) => {
+          const resp = await fetch(`${taskServiceUrl}/tasks/${id}`);
+          if (!resp.ok) return null;
+          const r = (await resp.json()) as Record<string, unknown>;
+          return {
+            id: Number(r.id),
+            title: String(r.title || ""),
+            status: String(r.status || "todo"),
+            priority: String(r.priority || "medium"),
+          };
+        })
       );
-      return rows.map((r: Record<string, unknown>) => ({
-        id: Number(r.id),
-        title: String(r.title || ""),
-        status: String(r.status || "todo"),
-        priority: String(r.priority || "medium"),
-      }));
+      return results.filter((x): x is DmTaskRef => x !== null);
     } catch {
       return [];
     }
@@ -263,6 +454,7 @@ export class DmService implements OnModuleInit {
       attachments?: unknown;
       task_ids?: unknown;
       reply_to_id?: unknown;
+      write_behind?: boolean;
     }
   ) {
     const sender = await this.resolveUser(senderUsername);
@@ -306,7 +498,48 @@ export class DmService implements OnModuleInit {
       throw new BadRequestException("Message content, attachments, or task_ids is required");
     }
 
+    if (input.write_behind || process.env.DM_WRITE_BEHIND === "true") {
+      const nowIso = new Date().toISOString();
+      const queued = this.writeBehind.enqueueDmWrite({
+        sender_id: sender.id,
+        recipient_id: recipient.id,
+        sender_username: sender.username,
+        recipient_username: recipient.username,
+        content,
+        attachments,
+        task_refs,
+        reply_to_id,
+        reply_preview,
+        created_at: nowIso,
+      });
+      if (queued) {
+        await this.invalidatePairCache(sender.id, recipient.id);
+        const optimistic = {
+          id: -Date.now(),
+          sender_id: sender.id,
+          recipient_id: recipient.id,
+          sender_username: sender.username,
+          recipient_username: recipient.username,
+          content,
+          attachments,
+          task_refs,
+          reply_to_id,
+          reply_preview,
+          reactions: {},
+          forwarded_from: null,
+          edited_at: null,
+          read_at: null,
+          created_at: nowIso,
+          write_behind: true,
+        };
+        this.gateway.emitMessage(optimistic as unknown as DmMessageEntity);
+        return optimistic;
+      }
+    }
+
     const entity = this.dmRepo.create({
+      sender_id: sender.id,
+      recipient_id: recipient.id,
       sender_username: sender.username,
       recipient_username: recipient.username,
       content,
@@ -321,6 +554,7 @@ export class DmService implements OnModuleInit {
     });
 
     const saved = await this.dmRepo.save(entity);
+    await this.invalidatePairCache(sender.id, recipient.id);
     this.gateway.emitMessage(saved);
     return saved;
   }
@@ -345,6 +579,7 @@ export class DmService implements OnModuleInit {
     );
     msg.edited_at = new Date();
     const saved = await this.dmRepo.save(msg);
+    await this.invalidatePairCache(msg.sender_id, msg.recipient_id);
     this.gateway.emitUpdated(saved);
     return saved;
   }
@@ -359,6 +594,7 @@ export class DmService implements OnModuleInit {
       throw new ForbiddenException("You can only delete your own messages");
     }
     await this.dmRepo.delete({ id: msg.id });
+    await this.invalidatePairCache(msg.sender_id, msg.recipient_id);
     this.gateway.emitDeleted(msg);
     return { deleted: true, id: msg.id };
   }
@@ -391,6 +627,7 @@ export class DmService implements OnModuleInit {
     }
     msg.reactions = reactions;
     const saved = await this.dmRepo.save(msg);
+    await this.invalidatePairCache(msg.sender_id, msg.recipient_id);
     this.gateway.emitReaction(saved);
     return saved;
   }
@@ -417,6 +654,8 @@ export class DmService implements OnModuleInit {
     }
 
     const entity = this.dmRepo.create({
+      sender_id: sender.id,
+      recipient_id: recipient.id,
       sender_username: sender.username,
       recipient_username: recipient.username,
       content: original.content,
@@ -430,19 +669,22 @@ export class DmService implements OnModuleInit {
       read_at: null,
     });
     const saved = await this.dmRepo.save(entity);
+    await this.invalidatePairCache(sender.id, recipient.id);
     this.gateway.emitMessage(saved);
     return saved;
   }
 
   async listAttachments(currentUsername: string, peerUsername: string, limit = 20, offset = 0) {
-    const me = await this.resolveUser(currentUsername);
-    const peer = await this.resolveUser(peerUsername);
+    const [me, peer] = await Promise.all([
+      this.resolveUser(currentUsername),
+      this.resolveUser(peerUsername),
+    ]);
 
     const rows = await this.dmRepo
       .createQueryBuilder("m")
       .where(
-        "((m.sender_username = :me AND m.recipient_username = :peer) OR (m.sender_username = :peer AND m.recipient_username = :me)) AND jsonb_array_length(m.attachments) > 0",
-        { me: me.username, peer: peer.username }
+        "((m.sender_id = :meId AND m.recipient_id = :peerId) OR (m.sender_id = :peerId AND m.recipient_id = :meId)) AND jsonb_array_length(m.attachments) > 0",
+        { meId: me.id, peerId: peer.id }
       )
       .orderBy("m.created_at", "DESC")
       .addOrderBy("m.id", "DESC")
@@ -481,18 +723,20 @@ export class DmService implements OnModuleInit {
   }
 
   async searchMessages(currentUsername: string, peerUsername: string, query: string) {
-    const me = await this.resolveUser(currentUsername);
-    const peer = await this.resolveUser(peerUsername);
     const q = (query || "").trim();
     if (!q) {
       return { total: 0, items: [] };
     }
+    const [me, peer] = await Promise.all([
+      this.resolveUser(currentUsername),
+      this.resolveUser(peerUsername),
+    ]);
 
     const rows = await this.dmRepo
       .createQueryBuilder("m")
       .where(
-        "((m.sender_username = :me AND m.recipient_username = :peer) OR (m.sender_username = :peer AND m.recipient_username = :me)) AND m.content ILIKE :q",
-        { me: me.username, peer: peer.username, q: `%${q}%` }
+        "((m.sender_id = :meId AND m.recipient_id = :peerId) OR (m.sender_id = :peerId AND m.recipient_id = :meId)) AND m.content ILIKE :q",
+        { meId: me.id, peerId: peer.id, q: `%${q}%` }
       )
       .orderBy("m.created_at", "DESC")
       .addOrderBy("m.id", "DESC")
@@ -503,14 +747,16 @@ export class DmService implements OnModuleInit {
   }
 
   async getConversationInfo(currentUsername: string, peerUsername: string) {
-    const me = await this.resolveUser(currentUsername);
-    const peer = await this.resolveUser(peerUsername);
+    const [me, peer] = await Promise.all([
+      this.resolveUser(currentUsername),
+      this.resolveUser(peerUsername),
+    ]);
 
     const rows = await this.dmRepo
       .createQueryBuilder("m")
       .where(
-        "(m.sender_username = :me AND m.recipient_username = :peer) OR (m.sender_username = :peer AND m.recipient_username = :me)",
-        { me: me.username, peer: peer.username }
+        "(m.sender_id = :meId AND m.recipient_id = :peerId) OR (m.sender_id = :peerId AND m.recipient_id = :meId)",
+        { meId: me.id, peerId: peer.id }
       )
       .orderBy("m.created_at", "ASC")
       .addOrderBy("m.id", "ASC")
@@ -539,14 +785,16 @@ export class DmService implements OnModuleInit {
   }
 
   async listLinks(currentUsername: string, peerUsername: string) {
-    const me = await this.resolveUser(currentUsername);
-    const peer = await this.resolveUser(peerUsername);
+    const [me, peer] = await Promise.all([
+      this.resolveUser(currentUsername),
+      this.resolveUser(peerUsername),
+    ]);
 
     const rows = await this.dmRepo
       .createQueryBuilder("m")
       .where(
-        "(m.sender_username = :me AND m.recipient_username = :peer) OR (m.sender_username = :peer AND m.recipient_username = :me)",
-        { me: me.username, peer: peer.username }
+        "(m.sender_id = :meId AND m.recipient_id = :peerId) OR (m.sender_id = :peerId AND m.recipient_id = :meId)",
+        { meId: me.id, peerId: peer.id }
       )
       .orderBy("m.created_at", "DESC")
       .addOrderBy("m.id", "DESC")

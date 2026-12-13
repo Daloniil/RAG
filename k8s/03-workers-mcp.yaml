@@ -1,0 +1,247 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-mcp
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: task-mcp
+  template:
+    metadata:
+      labels:
+        app: task-mcp
+    spec:
+      containers:
+        - name: task-mcp
+          image: dev-registry:5050/ai-rag-task-mcp:latest
+          ports:
+            - containerPort: 8020
+          env:
+            - name: PORT
+              value: "8020"
+            - name: TASK_SERVICE_URL
+              value: "http://task-service:3002"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: task-mcp
+  namespace: ai-rag
+spec:
+  selector:
+    app: task-mcp
+  ports:
+    - port: 8020
+      targetPort: 8020
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs-mcp
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: docs-mcp
+  template:
+    metadata:
+      labels:
+        app: docs-mcp
+    spec:
+      containers:
+        - name: docs-mcp
+          image: dev-registry:5050/ai-rag-docs-mcp:latest
+          ports:
+            - containerPort: 8021
+          envFrom:
+            - secretRef:
+                name: app-env
+          env:
+            - name: PORT
+              value: "8021"
+            - name: LM_STUDIO_BASE_URL
+              value: "http://host.k3d.internal:1234/v1"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672/"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docs-mcp
+  namespace: ai-rag
+spec:
+  selector:
+    app: docs-mcp
+  ports:
+    - port: 8021
+      targetPort: 8021
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: profile-mcp
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: profile-mcp
+  template:
+    metadata:
+      labels:
+        app: profile-mcp
+    spec:
+      containers:
+        - name: profile-mcp
+          image: dev-registry:5050/ai-rag-profile-mcp:latest
+          ports:
+            - containerPort: 8022
+          env:
+            - name: PORT
+              value: "8022"
+            - name: PROFILE_SERVICE_URL
+              value: "http://profile-service:3003"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: profile-mcp
+  namespace: ai-rag
+spec:
+  selector:
+    app: profile-mcp
+  ports:
+    - port: 8022
+      targetPort: 8022
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dm-mcp
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dm-mcp
+  template:
+    metadata:
+      labels:
+        app: dm-mcp
+    spec:
+      containers:
+        - name: dm-mcp
+          image: dev-registry:5050/ai-rag-dm-mcp:latest
+          ports:
+            - containerPort: 8023
+          env:
+            - name: PORT
+              value: "8023"
+            - name: DM_SERVICE_URL
+              value: "http://dm-service:3005"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dm-mcp
+  namespace: ai-rag
+spec:
+  selector:
+    app: dm-mcp
+  ports:
+    - port: 8023
+      targetPort: 8023
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-worker
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent-worker
+  template:
+    metadata:
+      labels:
+        app: agent-worker
+    spec:
+      containers:
+        - name: agent-worker
+          image: dev-registry:5050/ai-rag-agent-worker:latest
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          envFrom:
+            - secretRef:
+                name: app-env
+          env:
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://postgres:postgres@host.k3d.internal:5439/ai_agent_db"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672/"
+            - name: CHAT_SERVICE_URL
+              value: "http://chat-service:3001"
+            - name: IMAGE_GEN_SERVICE_URL
+              value: "http://image-gen-service:3004"
+            - name: S3_FILER_URL
+              value: "http://host.k3d.internal:8888"
+            - name: TASK_MCP_URL
+              value: "http://task-mcp:8020/mcp"
+            - name: DOCS_MCP_URL
+              value: "http://docs-mcp:8021/mcp"
+            - name: PROFILE_MCP_URL
+              value: "http://profile-mcp:8022/mcp"
+            - name: DM_MCP_URL
+              value: "http://dm-mcp:8023/mcp"
+            - name: LM_STUDIO_BASE_URL
+              value: "http://host.k3d.internal:1234/v1"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs-sync-worker
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: docs-sync-worker
+  template:
+    metadata:
+      labels:
+        app: docs-sync-worker
+    spec:
+      containers:
+        - name: docs-sync-worker
+          image: dev-registry:5050/ai-rag-docs-sync-worker:latest
+          envFrom:
+            - secretRef:
+                name: app-env
+          env:
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://postgres:postgres@host.k3d.internal:5439/ai_agent_db"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672/"
+            - name: CHAT_SERVICE_URL
+              value: "http://chat-service:3001"
+            - name: LM_STUDIO_BASE_URL
+              value: "http://host.k3d.internal:1234/v1"
+            - name: DOCS_DIR
+              value: "/app/documents"
+          volumeMounts:
+            - name: documents
+              mountPath: /app/documents
+      volumes:
+        - name: documents
+          hostPath:
+            path: /app/documents
+            type: DirectoryOrCreate

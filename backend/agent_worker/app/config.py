@@ -26,7 +26,6 @@ class Settings(BaseSettings):
     LM_STUDIO_BASE_URL: str = "http://localhost:1234/v1"
     LM_STUDIO_CHAT_MODEL: str = "qwen2.5-7b-instruct"
     LM_STUDIO_EMBED_MODEL: str = "text-embedding-bge-m3"
-    LM_STUDIO_GUARD_MODEL: str = ""
 
     RAG_MIN_SCORE: float = 0.45
     HISTORY_TOKEN_BUDGET: int = 2400

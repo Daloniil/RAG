@@ -15,12 +15,16 @@ async def _dm_req(
     path: str,
     username: str,
     json_body: dict[str, Any] | None = None,
+    user_id: int | None = None,
 ) -> Any:
+    headers = {"X-Username": username}
+    if user_id is not None:
+        headers["X-User-Id"] = str(user_id)
     return await service_clients.request(
         service_clients.dm,
         method,
         path,
-        headers={"X-Username": username},
+        headers=headers,
         json_body=json_body,
     )
 
@@ -29,7 +33,12 @@ async def _dm_req(
 async def dm_list_conversations(
     current_user: User = Depends(get_current_user),
 ) -> list[dict[str, Any]]:
-    return await _dm_req("GET", "/dm/conversations", current_user.username)
+    return await _dm_req(
+        "GET",
+        "/dm/conversations",
+        current_user.username,
+        user_id=current_user.id,
+    )
 
 
 @router.get("/messages/{peer_username}/attachments")
@@ -98,6 +107,7 @@ async def dm_get_messages(
         "GET",
         f"/dm/messages/{safe_peer}?limit={limit}",
         current_user.username,
+        user_id=current_user.id,
     )
 
 
@@ -126,6 +136,7 @@ async def dm_mark_read(
         "POST",
         f"/dm/messages/{safe_peer}/read",
         current_user.username,
+        user_id=current_user.id,
     )
 
 

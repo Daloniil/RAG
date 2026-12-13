@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io, Socket } from "socket.io-client";
-import { api } from "../../shared/api/client";
+import { api, getStoredToken } from "../../shared/api/client";
 import {
   IconCheck,
   IconClose,
@@ -176,9 +176,10 @@ export function DirectMessagesPage({
   }, [messages.length, selectedPeer]);
 
   useEffect(() => {
+    const token = getStoredToken();
     const socket = io({
       path: "/dm-socket.io",
-      query: { username: currentUsername },
+      auth: { token: token || "" },
       transports: ["websocket", "polling"],
     });
     socketRef.current = socket;
@@ -186,19 +187,46 @@ export function DirectMessagesPage({
     socket.on("dm:message", (msg: DmMessage) => {
       const peer =
         msg.sender_username === currentUsername ? msg.recipient_username : msg.sender_username;
+      const isActivePeer = selectedPeerRef.current === peer;
 
-      if (selectedPeerRef.current === peer) {
+      if (isActivePeer) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         if (msg.recipient_username === currentUsername) {
           api.markDmRead(peer).catch(() => {});
         }
       }
-      loadConversations();
+
+      setConversations((prev) => {
+        const next = prev.map((c) => {
+          if (c.username !== peer) return c;
+          const incUnread =
+            msg.recipient_username === currentUsername && !isActivePeer ? 1 : 0;
+          return {
+            ...c,
+            unread_count: isActivePeer ? 0 : (c.unread_count || 0) + incUnread,
+            last_message: msg,
+          };
+        });
+        next.sort((a, b) => {
+          const ta = a.last_message ? new Date(a.last_message.created_at).getTime() : 0;
+          const tb = b.last_message ? new Date(b.last_message.created_at).getTime() : 0;
+          if (tb !== ta) return tb - ta;
+          return a.username.localeCompare(b.username);
+        });
+        onUnreadTotalChange?.(next.reduce((acc, c) => acc + (c.unread_count || 0), 0));
+        return next;
+      });
     });
 
     socket.on("dm:updated", (updated: DmMessage) => {
       setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
-      loadConversations();
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.last_message && c.last_message.id === updated.id
+            ? { ...c, last_message: updated }
+            : c
+        )
+      );
     });
 
     socket.on("dm:deleted", ({ id }: { id: number }) => {

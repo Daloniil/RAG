@@ -10,9 +10,7 @@ from aio_pika.abc import AbstractIncomingMessage
 from app.config import settings
 from app.graph import run_agent_graph
 from app.summarizer import summarize_chat_slice
-from app.mcp_client import load_mcp_tools, mcp_tools_to_metadata
 from app.pinecone_service import PineconeMemoryService
-from app.tools import get_tools_metadata
 from shared.logging_config import setup_logging
 
 logger = setup_logging("agent_worker")
@@ -28,7 +26,7 @@ async def handle_action(
 ) -> dict[str, Any]:
     if action == "chat":
         logger.info("Processing chat request for user_id=%s username=%s", payload.get("user_id"), payload.get("username"))
-        return await run_agent_graph(
+        result = await run_agent_graph(
             user_id=int(payload["user_id"]),
             username=str(payload["username"]),
             user_message=str(payload["message"]),
@@ -38,22 +36,34 @@ async def handle_action(
             attachments=payload.get("attachments", []),
             chat_id=str(payload.get("chat_id", "") or ""),
         )
-
-    if action == "list_tools":
-        mcp_tools = await load_mcp_tools()
-        return {"tools": get_tools_metadata() + mcp_tools_to_metadata(mcp_tools)}
-
-    if action == "list_memory":
-        user_id = int(payload["user_id"])
-        username = str(payload["username"])
-        memories = await pinecone_svc.list_memories(user_id=user_id, username=username)
-        return {"namespace": username, "memories": memories}
-
-    if action == "delete_memory":
-        username = str(payload["username"])
-        vector_id = str(payload["vector_id"])
-        await pinecone_svc.delete_memory(username=username, vector_id=vector_id)
-        return {"deleted": True, "id": vector_id}
+        trace = result.pop("trace", [])
+        total_ms = round(sum(float(step.get("duration_ms") or 0) for step in trace), 1)
+        tools_called = [
+            str(step.get("details", {}).get("tool_name", ""))
+            for step in trace
+            if step.get("node") == "tool_execution" and step.get("details", {}).get("tool_name")
+        ]
+        has_error = any(step.get("status") != "ok" for step in trace)
+        logger.info(
+            "CHAT_TRACE %s",
+            json.dumps(
+                {
+                    "chat_id": payload.get("chat_id"),
+                    "user_id": payload.get("user_id"),
+                    "username": payload.get("username"),
+                    "user_message": str(payload.get("message", ""))[:160],
+                    "reply_preview": str(result.get("reply", ""))[:160],
+                    "status": "error" if has_error else "ok",
+                    "tools_called": tools_called,
+                    "steps": len(trace),
+                    "total_duration_ms": total_ms,
+                    "trace": trace,
+                },
+                ensure_ascii=False,
+                default=str,
+            ),
+        )
+        return result
 
     logger.warning("Received unknown RPC action '%s'", action)
     return {"error": f"Unknown action '{action}'"}

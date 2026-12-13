@@ -1,0 +1,222 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-nginx-conf
+  namespace: ai-rag
+data:
+  default.conf: |
+    proxy_cache_path /var/cache/nginx/media levels=1:2 keys_zone=media_cache:10m max_size=512m inactive=7d use_temp_path=off;
+
+    server {
+        listen 80;
+        server_name _;
+
+        client_max_body_size 25m;
+
+        gzip on;
+        gzip_vary on;
+        gzip_proxied any;
+        gzip_comp_level 5;
+        gzip_min_length 256;
+        gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript image/svg+xml;
+
+        root /usr/share/nginx/html;
+        index index.html;
+
+        location /api/ {
+            proxy_pass http://api-gateway:8010/api/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 300s;
+        }
+
+        location /socket.io/ {
+            proxy_pass http://task-service:3002/socket.io/;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $host;
+            proxy_read_timeout 86400s;
+        }
+
+        location /dm-socket.io/ {
+            proxy_pass http://dm-service:3005/dm-socket.io/;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $host;
+            proxy_read_timeout 86400s;
+        }
+
+        location /avatars/ {
+            proxy_pass http://host.k3d.internal:8888/buckets/avatars/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_cache media_cache;
+            proxy_cache_valid 200 7d;
+            add_header X-Cache-Status $upstream_cache_status;
+        }
+
+        location /media/ {
+            proxy_pass http://host.k3d.internal:8888/buckets/chat-media/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_cache media_cache;
+            proxy_cache_valid 200 7d;
+            add_header X-Cache-Status $upstream_cache_status;
+        }
+
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: dev-registry:5050/ai-rag-frontend:latest
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+      volumes:
+        - name: nginx-conf
+          configMap:
+            name: frontend-nginx-conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: ai-rag
+spec:
+  selector:
+    app: frontend
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: frontend-ingress
+  namespace: ai-rag
+spec:
+  rules:
+    - host: dev.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80
+    - host: api.dev.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 8010
+    - host: admin.dev.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: admin-trace-app
+                port:
+                  number: 8096
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin-trace-app
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: admin-trace-app
+  template:
+    metadata:
+      labels:
+        app: admin-trace-app
+    spec:
+      containers:
+        - name: admin-trace-app
+          image: dev-registry:5050/ai-rag-admin-trace-app:latest
+          ports:
+            - containerPort: 8090
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "128Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          env:
+            - name: LOKI_URL
+              value: "http://loki:3100"
+            - name: GATEWAY_URL
+              value: "http://traefik.kube-system.svc.cluster.local"
+            - name: GATEWAY_HOST_HEADER
+              value: "api.dev.localhost"
+            - name: REDIS_URL
+              value: "redis://redis-cache:6379/0"
+            - name: DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:5439/ai_agent_db"
+            - name: AUTH_DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:5439/auth_db"
+            - name: PROFILE_DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:5439/profile_db"
+            - name: TASK_DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:5440/task_db"
+            - name: DM_DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:5440/dm_db"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: admin-trace-app
+  namespace: ai-rag
+spec:
+  type: LoadBalancer
+  selector:
+    app: admin-trace-app
+  ports:
+    - port: 8096
+      targetPort: 8090

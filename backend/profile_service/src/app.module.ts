@@ -5,17 +5,12 @@ import { HealthController } from "./health/health.controller";
 import { ProfileController } from "./profile.controller";
 import { ProfileService } from "./profile.service";
 import { S3Service } from "./s3.service";
-import { getPostgresUrl } from "./shared/config/database.config";
+import { getTypeOrmPostgresConfig } from "./shared/config/database.config";
 import { RequestLoggerMiddleware } from "./shared/middleware/request-logger.middleware";
 
 @Module({
   imports: [
-    TypeOrmModule.forRoot({
-      type: "postgres",
-      url: getPostgresUrl(),
-      entities: [UserEntity],
-      synchronize: false,
-    }),
+    TypeOrmModule.forRoot(getTypeOrmPostgresConfig([UserEntity])),
     TypeOrmModule.forFeature([UserEntity]),
   ],
   controllers: [HealthController, ProfileController],

@@ -1,9 +1,22 @@
 name: ai-rag
 
 services:
+  # =========================================================================
+  # Data & Messaging Masters + 2 Replicas Each
+  # =========================================================================
   postgres:
     image: postgres:16-alpine
     container_name: ai-rag-postgres
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "hot_standby=on"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
@@ -12,21 +25,159 @@ services:
       - "5439:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-master.sh:/docker-entrypoint-initdb.d/init-master.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ai_agent_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
 
+  postgres_replica_1:
+    image: postgres:16-alpine
+    container_name: ai-rag-postgres-replica-1
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGDATA: /var/lib/postgresql/data
+    volumes:
+      - postgres_replica_1_data:/var/lib/postgresql/data
+      - ./infra/postgres/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
+    entrypoint: ["/usr/local/bin/replica-entrypoint.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  postgres_replica_2:
+    image: postgres:16-alpine
+    container_name: ai-rag-postgres-replica-2
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGDATA: /var/lib/postgresql/data
+    volumes:
+      - postgres_replica_2_data:/var/lib/postgresql/data
+      - ./infra/postgres/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
+    entrypoint: ["/usr/local/bin/replica-entrypoint.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  pgbouncer_master:
+    image: edoburu/pgbouncer:latest
+    container_name: ai-rag-pgbouncer-master
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: "*"
+      LISTEN_PORT: "6432"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "40"
+      AUTH_TYPE: scram-sha-256
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  pgbouncer_read_1:
+    image: edoburu/pgbouncer:latest
+    container_name: ai-rag-pgbouncer-read-1
+    environment:
+      DB_HOST: postgres_replica_1
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: "*"
+      LISTEN_PORT: "6432"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "40"
+      AUTH_TYPE: scram-sha-256
+    depends_on:
+      postgres_replica_1:
+        condition: service_healthy
+    restart: unless-stopped
+
+  pgbouncer_read_2:
+    image: edoburu/pgbouncer:latest
+    container_name: ai-rag-pgbouncer-read-2
+    environment:
+      DB_HOST: postgres_replica_2
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: "*"
+      LISTEN_PORT: "6432"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "40"
+      AUTH_TYPE: scram-sha-256
+    depends_on:
+      postgres_replica_2:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Dedicated Postgres + PgBouncer for Task & DM domains (Database-per-service)
+  postgres_domain:
+    image: postgres:16-alpine
+    container_name: ai-rag-postgres-domain
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: task_db
+    ports:
+      - "5440:5432"
+    volumes:
+      - postgres_domain_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-domain.sh:/docker-entrypoint-initdb.d/init-domain.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d task_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  pgbouncer_domain:
+    image: edoburu/pgbouncer:latest
+    container_name: ai-rag-pgbouncer-domain
+    environment:
+      DB_HOST: postgres_domain
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: "*"
+      LISTEN_PORT: "6432"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "40"
+      AUTH_TYPE: scram-sha-256
+    depends_on:
+      postgres_domain:
+        condition: service_healthy
+    restart: unless-stopped
+
   rabbitmq:
     image: rabbitmq:3-management-alpine
     container_name: ai-rag-rabbitmq
+    hostname: rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
-    ports:
-      - "5672:5672"
-      - "15672:15672"
+      RABBITMQ_ERLANG_COOKIE: ai_rag_erlang_cookie_secret
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -35,18 +186,151 @@ services:
       timeout: 5s
       retries: 5
 
-  redis:
-    image: redis:7-alpine
-    container_name: ai-rag-redis
-    ports:
-      - "6379:6379"
+  rabbitmq_2:
+    image: rabbitmq:3-management-alpine
+    container_name: ai-rag-rabbitmq-2
+    hostname: rabbitmq_2
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+      RABBITMQ_ERLANG_COOKIE: ai_rag_erlang_cookie_secret
+      RABBITMQ_JOIN_NODE: rabbit@rabbitmq
     volumes:
-      - redis_data:/data
+      - rabbitmq_2_data:/var/lib/rabbitmq
+      - ./infra/rabbitmq/cluster-entrypoint.sh:/usr/local/bin/cluster-entrypoint.sh:ro
+    entrypoint: ["/usr/local/bin/cluster-entrypoint.sh"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  rabbitmq_3:
+    image: rabbitmq:3-management-alpine
+    container_name: ai-rag-rabbitmq-3
+    hostname: rabbitmq_3
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+      RABBITMQ_ERLANG_COOKIE: ai_rag_erlang_cookie_secret
+      RABBITMQ_JOIN_NODE: rabbit@rabbitmq
+    volumes:
+      - rabbitmq_3_data:/var/lib/rabbitmq
+      - ./infra/rabbitmq/cluster-entrypoint.sh:/usr/local/bin/cluster-entrypoint.sh:ro
+    entrypoint: ["/usr/local/bin/cluster-entrypoint.sh"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # 6-Node Sharded Redis Cluster (3 Masters + 3 Replicas)
+  redis_node_1:
+    image: redis:7-alpine
+    container_name: ai-rag-redis-1
+    command: ["redis-server", "--port", "7001", "--cluster-enabled", "yes", "--cluster-config-file", "nodes.conf", "--cluster-node-timeout", "5000", "--appendonly", "yes"]
+    volumes:
+      - redis_1_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7001", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+
+  redis_node_2:
+    image: redis:7-alpine
+    container_name: ai-rag-redis-2
+    command: ["redis-server", "--port", "7002", "--cluster-enabled", "yes", "--cluster-config-file", "nodes.conf", "--cluster-node-timeout", "5000", "--appendonly", "yes"]
+    volumes:
+      - redis_2_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7002", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis_node_3:
+    image: redis:7-alpine
+    container_name: ai-rag-redis-3
+    command: ["redis-server", "--port", "7003", "--cluster-enabled", "yes", "--cluster-config-file", "nodes.conf", "--cluster-node-timeout", "5000", "--appendonly", "yes"]
+    volumes:
+      - redis_3_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7003", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis_node_4:
+    image: redis:7-alpine
+    container_name: ai-rag-redis-4
+    command: ["redis-server", "--port", "7004", "--cluster-enabled", "yes", "--cluster-config-file", "nodes.conf", "--cluster-node-timeout", "5000", "--appendonly", "yes"]
+    volumes:
+      - redis_4_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7004", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis_node_5:
+    image: redis:7-alpine
+    container_name: ai-rag-redis-5
+    command: ["redis-server", "--port", "7005", "--cluster-enabled", "yes", "--cluster-config-file", "nodes.conf", "--cluster-node-timeout", "5000", "--appendonly", "yes"]
+    volumes:
+      - redis_5_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7005", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis_node_6:
+    image: redis:7-alpine
+    container_name: ai-rag-redis-6
+    command: ["redis-server", "--port", "7006", "--cluster-enabled", "yes", "--cluster-config-file", "nodes.conf", "--cluster-node-timeout", "5000", "--appendonly", "yes"]
+    volumes:
+      - redis_6_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7006", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis_cluster_init:
+    image: redis:7-alpine
+    container_name: ai-rag-redis-cluster-init
+    volumes:
+      - ./infra/redis/cluster-init.sh:/usr/local/bin/cluster-init.sh:ro
+    entrypoint: ["/usr/local/bin/cluster-init.sh"]
+    depends_on:
+      redis_node_1:
+        condition: service_healthy
+      redis_node_2:
+        condition: service_healthy
+      redis_node_3:
+        condition: service_healthy
+      redis_node_4:
+        condition: service_healthy
+      redis_node_5:
+        condition: service_healthy
+      redis_node_6:
+        condition: service_healthy
+    restart: "no"
 
   s3:
     image: chrislusf/seaweedfs:latest
@@ -59,34 +343,80 @@ services:
       - s3_data:/data
     restart: unless-stopped
 
+  # =========================================================================
+  # HAProxy Load Balancer (HTTP/WS + Postgres Read + Redis Read + RabbitMQ)
+  # =========================================================================
+  lb:
+    image: haproxy:2.9-alpine
+    container_name: ai-rag-lb
+    volumes:
+      - ./infra/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "8010:8010"
+      - "3001:3001"
+      - "3002:3002"
+      - "3003:3003"
+      - "3006:3005"
+      - "3007:3007"
+      - "5672:5672"
+      - "15672:15672"
+      - "8404:8404"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  lb_2:
+    image: haproxy:2.9-alpine
+    container_name: ai-rag-lb-2
+    volumes:
+      - ./infra/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "8405:8404"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # =========================================================================
+  # Replicated Microservices (3 Replicas Each = 1 + 2 Extra)
+  # =========================================================================
   chat_service:
     build:
       context: ./backend
       dockerfile: chat_service/Dockerfile
-    container_name: ai-rag-chat-service
+    deploy:
+      replicas: 1
     environment:
       PORT: "3001"
-      REDIS_URL: redis://redis:6379/0
-    ports:
-      - "3001:3001"
+      REDIS_CLUSTER_NODES: "redis_node_1:7001,redis_node_2:7002,redis_node_3:7003,redis_node_4:7004,redis_node_5:7005,redis_node_6:7006"
     depends_on:
-      redis:
-        condition: service_healthy
+      redis_cluster_init:
+        condition: service_completed_successfully
+      lb:
+        condition: service_started
     restart: unless-stopped
 
   task_service:
     build:
       context: ./backend
       dockerfile: task_service/Dockerfile
-    container_name: ai-rag-task-service
+    deploy:
+      replicas: 1
     environment:
       PORT: "3002"
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
-    ports:
-      - "3002:3002"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_domain:6432/task_db
+      REDIS_CLUSTER_NODES: "redis_node_1:7001,redis_node_2:7002,redis_node_3:7003,redis_node_4:7004,redis_node_5:7005,redis_node_6:7006"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@lb:5672/
     depends_on:
-      postgres:
+      postgres_domain:
         condition: service_healthy
+      redis_cluster_init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   task_mcp:
@@ -96,11 +426,11 @@ services:
     container_name: ai-rag-task-mcp
     environment:
       PORT: "8020"
-      TASK_SERVICE_URL: http://task_service:3002
+      TASK_SERVICE_URL: http://lb:3002
     ports:
       - "8020:8020"
     depends_on:
-      - task_service
+      - lb
     restart: unless-stopped
 
   docs_mcp:
@@ -112,31 +442,29 @@ services:
       - .env
     environment:
       PORT: "8021"
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
       LM_STUDIO_BASE_URL: http://host.docker.internal:1234/v1
-    ports:
-      - "8025:8021"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@lb:5672/
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    ports:
+      - "8025:8021"
     depends_on:
-      rabbitmq:
-        condition: service_healthy
+      - lb
     restart: unless-stopped
 
   profile_service:
     build:
       context: ./backend
       dockerfile: profile_service/Dockerfile
-    container_name: profile-service
+    deploy:
+      replicas: 1
     environment:
       PORT: "3003"
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
-      S3_ENDPOINT: http://s3:9000
-      S3_BUCKET: avatars
-      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
-      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
-    ports:
-      - "3003:3003"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_master:6432/profile_db
+      DATABASE_READ_URL_1: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_read_1:6432/profile_db
+      DATABASE_READ_URL_2: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_read_2:6432/profile_db
+      S3_ENDPOINT_URL: http://s3:9000
+      S3_FILER_URL: http://s3:8888
     depends_on:
       postgres:
         condition: service_healthy
@@ -151,26 +479,32 @@ services:
     container_name: ai-rag-profile-mcp
     environment:
       PORT: "8022"
-      PROFILE_SERVICE_URL: http://profile_service:3003
+      PROFILE_SERVICE_URL: http://lb:3003
     ports:
       - "8022:8022"
     depends_on:
-      - profile_service
+      - lb
     restart: unless-stopped
 
   dm_service:
     build:
       context: ./backend
       dockerfile: dm_service/Dockerfile
-    container_name: ai-rag-dm-service
+    deploy:
+      replicas: 1
+    env_file:
+      - .env
     environment:
       PORT: "3005"
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
-    ports:
-      - "3006:3005"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_domain:6432/dm_db
+      REDIS_CLUSTER_NODES: "redis_node_1:7001,redis_node_2:7002,redis_node_3:7003,redis_node_4:7004,redis_node_5:7005,redis_node_6:7006"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@lb:5672/
+      TASK_SERVICE_URL: http://lb:3002
     depends_on:
-      postgres:
+      postgres_domain:
         condition: service_healthy
+      redis_cluster_init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   dm_mcp:
@@ -180,11 +514,11 @@ services:
     container_name: ai-rag-dm-mcp
     environment:
       PORT: "8023"
-      DM_SERVICE_URL: http://dm_service:3005
+      DM_SERVICE_URL: http://lb:3005
     ports:
       - "8023:8023"
     depends_on:
-      - dm_service
+      - lb
     restart: unless-stopped
 
   image_gen_service:
@@ -195,45 +529,64 @@ services:
     environment:
       PORT: "3004"
       DRAW_THINGS_URL: ${DRAW_THINGS_URL:-http://host.docker.internal:7860}
-      PROFILE_SERVICE_URL: http://profile_service:3003
+      PROFILE_SERVICE_URL: http://lb:3003
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "3004:3004"
     depends_on:
-      - profile_service
+      - lb
+    restart: unless-stopped
+
+  auth_service:
+    build:
+      context: ./backend
+      dockerfile: auth_service/Dockerfile
+    deploy:
+      replicas: 1
+    env_file:
+      - .env
+    environment:
+      PORT: "3007"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_master:6432/auth_db
+      DATABASE_READ_URL_1: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_read_1:6432/auth_db
+      DATABASE_READ_URL_2: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_read_2:6432/auth_db
+      PROFILE_SERVICE_URL: http://lb:3003
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@lb:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      lb:
+        condition: service_started
     restart: unless-stopped
 
   api_gateway:
     build:
       context: ./backend
       dockerfile: api_gateway/Dockerfile
-    container_name: ai-rag-gateway
+    deploy:
+      replicas: 1
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
-      REDIS_URL: redis://redis:6379/0
-      CHAT_SERVICE_URL: http://chat_service:3001
-      TASK_SERVICE_URL: http://task_service:3002
-      PROFILE_SERVICE_URL: http://profile_service:3003
-      DM_SERVICE_URL: http://dm_service:3005
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@pgbouncer_master:6432/${POSTGRES_DB:-ai_agent_db}
+      DATABASE_READ_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@lb:5433/${POSTGRES_DB:-ai_agent_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@lb:5672/
+      REDIS_CLUSTER_NODES: "redis_node_1:7001,redis_node_2:7002,redis_node_3:7003,redis_node_4:7004,redis_node_5:7005,redis_node_6:7006"
+      CHAT_SERVICE_URL: http://lb:3001
+      TASK_SERVICE_URL: http://lb:3002
+      PROFILE_SERVICE_URL: http://lb:3003
+      DM_SERVICE_URL: http://lb:3005
+      AUTH_SERVICE_URL: http://lb:3007
       WHISPER_URL: http://whisper:8000
-    ports:
-      - "8010:8010"
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-      chat_service:
-        condition: service_started
-      task_service:
-        condition: service_started
-      profile_service:
+      redis_cluster_init:
+        condition: service_completed_successfully
+      lb:
         condition: service_started
     restart: unless-stopped
 
@@ -241,13 +594,14 @@ services:
     build:
       context: ./backend
       dockerfile: agent_worker/Dockerfile
-    container_name: ai-rag-agent-worker
+    deploy:
+      replicas: 1
     env_file:
       - .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
-      CHAT_SERVICE_URL: http://chat_service:3001
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@lb:5672/
+      CHAT_SERVICE_URL: http://lb:3001
       IMAGE_GEN_SERVICE_URL: http://image_gen_service:3004
       S3_FILER_URL: http://s3:8888
       TASK_MCP_URL: http://task_mcp:8020/mcp
@@ -260,8 +614,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+      lb:
+        condition: service_started
     restart: unless-stopped
 
   docs_sync_worker:
@@ -273,8 +627,8 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
-      CHAT_SERVICE_URL: http://chat_service:3001
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@lb:5672/
+      CHAT_SERVICE_URL: http://lb:3001
       LM_STUDIO_BASE_URL: http://host.docker.internal:1234/v1
       DOCS_DIR: /app/documents
     volumes:
@@ -284,34 +638,33 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+      lb:
+        condition: service_started
     restart: unless-stopped
 
   whisper:
     image: fedirz/faster-whisper-server:latest-cpu
     container_name: whisper-service
     environment:
-      WHISPER__MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}
+      WHISPER__MODEL: Systran/faster-whisper-small
       WHISPER__INFERENCE_DEVICE: cpu
-      WHISPER__TTL: "-1"
-    volumes:
-      - whisper_cache:/root/.cache/huggingface
     ports:
       - "8005:8000"
+    volumes:
+      - whisper_cache:/root/.cache/huggingface
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:11.2.2
+    image: grafana/grafana:11.1.0
     container_name: ai-rag-grafana
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
-      - grafana_data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
     ports:
       - "3005:3000"
     depends_on:
@@ -347,14 +700,69 @@ services:
     ports:
       - "5179:80"
     depends_on:
-      - api_gateway
+      - lb
+    restart: unless-stopped
+
+  admin_trace_app:
+    build:
+      context: ./admin_trace_app
+    container_name: ai-rag-admin-trace
+    environment:
+      LOKI_URL: http://loki:3100
+      GATEWAY_URL: http://lb:8010
+      REDIS_CLUSTER_NODES: "redis_node_1:7001,redis_node_2:7002,redis_node_3:7003,redis_node_4:7004,redis_node_5:7005,redis_node_6:7006"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_agent_db}
+      AUTH_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/auth_db
+      PROFILE_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/profile_db
+      TASK_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres_domain:5432/task_db
+      DM_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres_domain:5432/dm_db
+    ports:
+      - "8095:8090"
+    depends_on:
+      - loki
+      - lb
+      - redis_cluster_init
+      - postgres
+      - postgres_domain
+    restart: unless-stopped
+
+  autoscaler:
+    build:
+      context: ./infra/autoscaler
+    container_name: ai-rag-autoscaler
+    environment:
+      COMPOSE_PROJECT_NAME: ai-rag
+      COMPOSE_FILE: /workspace/docker-compose.yml
+      HAPROXY_STATS_URL: http://lb:8404/stats;csv
+      RABBITMQ_API_URL: http://lb:15672/api/queues
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASS: ${RABBITMQ_PASS:-guest}
+      POLL_INTERVAL_SEC: "3"
+      SCALE_UP_COOLDOWN_SEC: "15"
+      SCALE_DOWN_COOLDOWN_SEC: "30"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/workspace:ro
+    depends_on:
+      - lb
+      - rabbitmq
     restart: unless-stopped
 
 volumes:
   postgres_data:
+  postgres_replica_1_data:
+  postgres_replica_2_data:
+  postgres_domain_data:
   rabbitmq_data:
-  redis_data:
-  s3_data:
+  rabbitmq_2_data:
+  rabbitmq_3_data:
+  redis_1_data:
+  redis_2_data:
+  redis_3_data:
+  redis_4_data:
+  redis_5_data:
+  redis_6_data:
   whisper_cache:
   loki_data:
   grafana_data:
+  s3_data:

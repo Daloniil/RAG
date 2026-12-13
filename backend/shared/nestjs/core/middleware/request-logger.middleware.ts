@@ -25,7 +25,7 @@ export class RequestLoggerMiddleware implements NestMiddleware {
         this.logger.error(`${req.method} ${path} ${res.statusCode} (${ms}ms)`);
       } else if (res.statusCode >= 400) {
         this.logger.warn(`${req.method} ${path} ${res.statusCode} (${ms}ms)`);
-      } else if (path !== "/health") {
+      } else if (path !== "/health" && ms > 50) {
         this.logger.log(`${req.method} ${path} ${res.statusCode} (${ms}ms)`);
       }
     });

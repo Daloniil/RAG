@@ -1,0 +1,110 @@
+name: ai-rag-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai-rag-dev-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_agent_db}
+    ports:
+      - "5439:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-master.sh:/docker-entrypoint-initdb.d/init-master.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ai_agent_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  pgbouncer_master:
+    image: edoburu/pgbouncer:latest
+    container_name: ai-rag-dev-pgbouncer-master
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: "*"
+      LISTEN_PORT: "6432"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "40"
+      AUTH_TYPE: scram-sha-256
+    ports:
+      - "6432:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres_domain:
+    image: postgres:16-alpine
+    container_name: ai-rag-dev-postgres-domain
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: task_db
+    ports:
+      - "5440:5432"
+    volumes:
+      - postgres_domain_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-domain.sh:/docker-entrypoint-initdb.d/init-domain.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d task_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  pgbouncer_domain:
+    image: edoburu/pgbouncer:latest
+    container_name: ai-rag-dev-pgbouncer-domain
+    environment:
+      DB_HOST: postgres_domain
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: "*"
+      LISTEN_PORT: "6432"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "40"
+      AUTH_TYPE: scram-sha-256
+    ports:
+      - "6433:6432"
+    depends_on:
+      postgres_domain:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: ai-rag-dev-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  s3:
+    image: chrislusf/seaweedfs:latest
+    container_name: ai-rag-dev-s3
+    command: "server -s3 -s3.port=9000 -filer -filer.port=8888 -dir=/data"
+    ports:
+      - "9000:9000"
+      - "8888:8888"
+    volumes:
+      - s3_data:/data
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  postgres_domain_data:
+  s3_data:

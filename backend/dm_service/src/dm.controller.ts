@@ -21,13 +21,25 @@ function requireUsername(header?: string): string {
   return clean;
 }
 
+function parseOptionalUserId(header?: string): number | undefined {
+  if (!header) return undefined;
+  const n = Number(header);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
 @Controller("dm")
 export class DmController {
   constructor(private readonly dmService: DmService) {}
 
   @Get("conversations")
-  listConversations(@Headers("x-username") username?: string) {
-    return this.dmService.listConversations(requireUsername(username));
+  listConversations(
+    @Headers("x-username") username?: string,
+    @Headers("x-user-id") userId?: string
+  ) {
+    return this.dmService.listConversations(
+      requireUsername(username),
+      parseOptionalUserId(userId)
+    );
   }
 
   @Get("messages/:peerUsername/attachments")
@@ -74,12 +86,14 @@ export class DmController {
   getMessages(
     @Param("peerUsername") peerUsername: string,
     @Query("limit") limit?: string,
-    @Headers("x-username") username?: string
+    @Headers("x-username") username?: string,
+    @Headers("x-user-id") userId?: string
   ) {
     return this.dmService.getMessages(
       requireUsername(username),
       peerUsername,
-      limit ? Number(limit) : 50
+      limit ? Number(limit) : 50,
+      parseOptionalUserId(userId)
     );
   }
 
@@ -92,18 +106,32 @@ export class DmController {
       attachments?: unknown;
       task_ids?: unknown;
       reply_to_id?: unknown;
+      write_behind?: boolean;
     },
-    @Headers("x-username") username?: string
+    @Headers("x-username") username?: string,
+    @Headers("x-write-behind") writeBehindHeader?: string
   ) {
-    return this.dmService.sendMessage(requireUsername(username), peerUsername, body || {});
+    const useWriteBehind =
+      Boolean(body?.write_behind) ||
+      writeBehindHeader === "1" ||
+      writeBehindHeader === "true";
+    return this.dmService.sendMessage(requireUsername(username), peerUsername, {
+      ...(body || {}),
+      write_behind: useWriteBehind,
+    });
   }
 
   @Post("messages/:peerUsername/read")
   markRead(
     @Param("peerUsername") peerUsername: string,
-    @Headers("x-username") username?: string
+    @Headers("x-username") username?: string,
+    @Headers("x-user-id") userId?: string
   ) {
-    return this.dmService.markRead(requireUsername(username), peerUsername);
+    return this.dmService.markRead(
+      requireUsername(username),
+      peerUsername,
+      parseOptionalUserId(userId)
+    );
   }
 
   @Patch("messages/:messageId")

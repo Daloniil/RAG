@@ -80,7 +80,6 @@ export class ChatsController {
       role: "user" | "assistant";
       content: string;
       attachments?: { url: string; contentType: string; sha256: string }[];
-      trace_json?: unknown[] | null;
       reply_to_id?: string | null;
     }
   ) {

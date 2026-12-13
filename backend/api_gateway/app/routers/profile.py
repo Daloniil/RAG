@@ -2,7 +2,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from app.auth import get_current_user
+from app.auth import get_current_user, invalidate_user_cache
 from app.clients import service_clients
 from app.database import User
 from app.schemas import UpdateProfileRequest, UploadAvatarRequest, UserOut
@@ -35,6 +35,7 @@ async def update_profile(
         headers={"X-User-Id": str(current_user.id)},
         json_body=body.model_dump(exclude_none=True),
     )
+    await invalidate_user_cache(current_user.id)
     return UserOut(**data)
 
 
@@ -50,6 +51,7 @@ async def upload_profile_avatar(
         headers={"X-User-Id": str(current_user.id)},
         json_body={"data_url": body.data_url},
     )
+    await invalidate_user_cache(current_user.id)
     return UserOut(**data)
 
 

@@ -1,16 +1,49 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { DataSource, Repository } from "typeorm";
 import { UserEntity } from "./entities/user.entity";
 import { S3Service } from "./s3.service";
 
 @Injectable()
-export class ProfileService {
+export class ProfileService implements OnModuleInit {
   constructor(
     @InjectRepository(UserEntity)
     private readonly userRepo: Repository<UserEntity>,
+    private readonly dataSource: DataSource,
     private readonly s3: S3Service
   ) {}
+
+  async onModuleInit() {
+    await this.dataSource.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY,
+        username VARCHAR(64) UNIQUE NOT NULL,
+        email VARCHAR(255) NOT NULL DEFAULT '',
+        hashed_password VARCHAR(255) NOT NULL DEFAULT '',
+        avatar_url TEXT NULL,
+        position VARCHAR(120) NULL,
+        department VARCHAR(120) NULL,
+        bio TEXT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+  }
+
+  async initProfile(input: { id: number; username: string; email: string }) {
+    const id = Number(input?.id);
+    const username = (input?.username || "").trim();
+    const email = (input?.email || "").trim().toLowerCase();
+    if (!Number.isInteger(id) || id <= 0 || !username) {
+      throw new BadRequestException("Invalid profile init payload");
+    }
+    await this.dataSource.query(
+      `INSERT INTO users (id, username, email, hashed_password, created_at)
+       VALUES ($1, $2, $3, '', NOW())
+       ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, email = EXCLUDED.email`,
+      [id, username, email]
+    );
+    return { ok: true, id, username };
+  }
 
   async getProfile(userId: number) {
     const user = await this.userRepo.findOne({ where: { id: userId } });

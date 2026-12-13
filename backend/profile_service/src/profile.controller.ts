@@ -21,6 +21,11 @@ export class ProfileController {
     return this.profileService.getProfileByUsername(username);
   }
 
+  @Post("internal/profiles/init")
+  initProfile(@Body() body: { id: number; username: string; email: string }) {
+    return this.profileService.initProfile(body);
+  }
+
   @Patch("profile")
   updateProfile(
     @Headers("x-user-id") userIdHeader: string | undefined,

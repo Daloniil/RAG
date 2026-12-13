@@ -1,0 +1,1501 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Rag · Trace Admin</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --bg-elevated: #11141c;
+      --surface: #171b25;
+      --surface-hover: #1e2432;
+      --surface-active: #242b3c;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --border-subtle: rgba(255, 255, 255, 0.05);
+      --text: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --muted: #8b95a7;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --accent-border: rgba(59, 130, 246, 0.42);
+      --accent-text: #93c5fd;
+      --ok: #10b981;
+      --ok-soft: rgba(16, 185, 129, 0.14);
+      --ok-text: #6ee7b7;
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.14);
+      --warn-text: #fcd34d;
+      --err: #ef4444;
+      --err-soft: rgba(239, 68, 68, 0.14);
+      --err-text: #fca5a5;
+      --review: #8b5cf6;
+      --review-soft: rgba(139, 92, 246, 0.15);
+      --review-text: #c4b5fd;
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --radius-pill: 999px;
+      --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.48);
+      --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color-scheme: dark;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13.5px;
+      line-height: 1.5;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: var(--radius-pill); }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+
+    button { font: inherit; color: inherit; cursor: pointer; }
+    input { font: inherit; color: inherit; }
+
+    /* Topbar */
+    .topbar {
+      height: 52px;
+      padding: 0 18px;
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
+    .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 14.5px; white-space: nowrap; }
+    .brand-mark {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      background: var(--accent);
+      box-shadow: 0 0 12px rgba(59, 130, 246, 0.65);
+    }
+    .nav-pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 3px;
+      border-radius: var(--radius-md);
+    }
+    .nav-pill {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: background 0.14s, color 0.14s;
+      white-space: nowrap;
+    }
+    .nav-pill:hover { color: var(--text); }
+    .nav-pill.active { background: var(--surface-active); color: var(--text); }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .status-pill.ok { background: var(--ok-soft); border-color: rgba(16, 185, 129, 0.32); color: var(--ok-text); }
+    .status-pill.err { background: var(--err-soft); border-color: rgba(239, 68, 68, 0.32); color: var(--err-text); }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .ext-link {
+      text-decoration: none;
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 5px 11px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .ext-link:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+
+    /* Board-style Filters Bar */
+    .filters-wrap {
+      padding: 12px 18px 0;
+      flex-shrink: 0;
+    }
+    .kanban-filters-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .kanban-search {
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: 290px;
+      flex-shrink: 0;
+    }
+    .search-icon {
+      position: absolute;
+      left: 10px;
+      color: var(--muted);
+      pointer-events: none;
+      display: inline-flex;
+    }
+    .kanban-search input {
+      width: 100%;
+      padding: 6px 28px 6px 30px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .kanban-search input:focus { border-color: var(--accent); }
+    .search-clear {
+      position: absolute;
+      right: 6px;
+      width: 18px;
+      height: 18px;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--muted);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+    .search-clear.visible { display: inline-flex; }
+    .search-clear:hover { background: var(--surface-hover); color: var(--text); }
+
+    .priority-segment {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: var(--radius-md);
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .priority-seg-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .priority-seg-btn:hover { color: var(--text); }
+    .priority-seg-btn.active { background: var(--surface-active); color: var(--text); }
+    .seg-dot { width: 6px; height: 6px; border-radius: 50%; }
+    .seg-dot.ok { background: var(--ok); }
+    .seg-dot.err { background: var(--err); }
+
+    .kanban-filters-right {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Custom Select matching CustomSelect.tsx */
+    .cselect-root {
+      position: relative;
+      min-width: 155px;
+    }
+    .cselect-trigger {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12.5px;
+      text-align: left;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .cselect-trigger:hover { border-color: var(--border-strong); background: var(--surface); }
+    .cselect-root.open .cselect-trigger { border-color: var(--accent-border); background: var(--surface); }
+    .cselect-trigger-content { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+    .cselect-prefix-icon { display: inline-flex; color: var(--muted); flex-shrink: 0; }
+    .cselect-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cselect-chevron { color: var(--muted); flex-shrink: 0; transition: transform 0.15s ease; display: inline-flex; }
+    .cselect-root.open .cselect-chevron { transform: rotate(180deg); color: var(--text); }
+    .cselect-menu {
+      position: absolute;
+      top: calc(100% + 5px);
+      right: 0;
+      min-width: 100%;
+      width: max-content;
+      max-width: 260px;
+      max-height: 240px;
+      overflow-y: auto;
+      padding: 4px;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-popover);
+      z-index: 80;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .cselect-root.open .cselect-menu { display: flex; }
+    .cselect-option {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 9px;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      text-align: left;
+      transition: background 0.1s ease, color 0.1s ease;
+    }
+    .cselect-option:hover { background: var(--surface-hover); color: var(--text); }
+    .cselect-option.selected { background: var(--accent-soft); color: var(--text); font-weight: 500; }
+    .cselect-check { color: var(--accent-text); display: inline-flex; }
+
+    .btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: var(--radius-md);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.14s, border-color 0.14s;
+    }
+    .btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover { background: var(--accent-hover); }
+
+    .auto-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      transition: all 0.14s ease;
+    }
+    .auto-pill.active {
+      background: var(--ok-soft);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: var(--ok-text);
+    }
+
+    /* Stats Strip */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      padding: 10px 18px 0;
+      flex-shrink: 0;
+    }
+    .stat-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 9px 14px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-val { font-size: 16px; font-weight: 700; font-family: var(--font-mono); }
+    .stat-val.ok { color: var(--ok-text); }
+    .stat-val.err { color: var(--err-text); }
+    .stat-val.accent { color: var(--accent-text); }
+
+    /* Master-Detail Workspace */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 400px 1fr;
+      gap: 12px;
+      padding: 10px 18px 16px;
+    }
+    .panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .panel-head {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .panel-scroll { flex: 1; overflow-y: auto; padding: 8px; }
+
+    .trace-card {
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      cursor: pointer;
+      margin-bottom: 6px;
+      transition: background 0.14s, border-color 0.14s;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .trace-card:hover { background: var(--surface); }
+    .trace-card.active { background: var(--surface-active); border-color: var(--accent-border); }
+    .trace-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .user-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; }
+    .mini-avatar {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-size: 10px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      background: var(--surface-hover);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+    .badge.ok { background: var(--ok-soft); color: var(--ok-text); border-color: rgba(16, 185, 129, 0.3); }
+    .badge.error { background: var(--err-soft); color: var(--err-text); border-color: rgba(239, 68, 68, 0.3); }
+    .badge.accent { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn-text); border-color: rgba(245, 158, 11, 0.3); }
+    .badge.review { background: var(--review-soft); color: var(--review-text); border-color: rgba(139, 92, 246, 0.3); }
+
+    .trace-msg { font-size: 13px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .trace-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+    .tools-inline { display: flex; gap: 4px; flex-wrap: wrap; }
+    .tool-tag {
+      font-size: 10.5px;
+      font-family: var(--font-mono);
+      padding: 1px 6px;
+      border-radius: var(--radius-xs);
+      background: var(--review-soft);
+      color: var(--review-text);
+    }
+
+    /* Detail View */
+    .detail-scroll { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .summary-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .qa-block {
+      background: var(--bg);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .qa-label { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      margin-bottom: 8px;
+      overflow: hidden;
+    }
+    .step-head {
+      padding: 10px 12px;
+      display: grid;
+      grid-template-columns: 230px 1fr 90px;
+      align-items: center;
+      gap: 12px;
+      cursor: pointer;
+    }
+    .step-head:hover { background: var(--surface-hover); }
+    .step-title { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; font-family: var(--font-mono); min-width: 0; }
+    .bar-track { height: 8px; background: var(--bg); border-radius: var(--radius-pill); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: var(--radius-pill); min-width: 4px; }
+    .step-dur { text-align: right; font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+    .step-body { display: none; border-top: 1px solid var(--border); background: var(--bg); padding: 12px; }
+    .step-card.open .step-body { display: block; }
+    .step-body-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 11.5px; color: var(--muted); }
+    pre { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; color: var(--text-secondary); white-space: pre-wrap; word-break: break-word; }
+
+    /* Events Stream View */
+    .events-panel {
+      flex: 1;
+      min-height: 0;
+      margin: 10px 18px 16px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .event-row {
+      display: grid;
+      grid-template-columns: 155px 140px 1fr;
+      gap: 12px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 12px;
+      align-items: start;
+    }
+    .event-row:hover { background: var(--surface); }
+    .empty { padding: 48px 20px; text-align: center; color: var(--muted); font-size: 13px; }
+
+    /* Load Testing Tab */
+    .load-shell {
+      flex: 1;
+      min-height: 0;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 18px 16px;
+      overflow-y: auto;
+    }
+    .load-cfg-grid {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 12px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+    }
+    .cfg-field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .cfg-field label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .cfg-input {
+      width: 112px;
+      padding: 6px 9px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12.5px;
+      font-family: var(--font-mono);
+      outline: none;
+    }
+    .cfg-input:focus { border-color: var(--accent); }
+    .btn.danger {
+      background: var(--err-soft);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: var(--err-text);
+    }
+    .btn.danger:hover { background: rgba(239, 68, 68, 0.24); }
+    .load-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 12px;
+      min-height: 290px;
+    }
+    .load-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .load-table th {
+      text-align: left;
+      padding: 8px 10px;
+      color: var(--muted);
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+    .load-table td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+    }
+    .load-table tr:hover td { background: var(--surface); }
+    .lat-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    @media (max-width: 960px) {
+      .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .workspace { grid-template-columns: 1fr; grid-template-rows: 42% 58%; }
+      .load-grid { grid-template-columns: 1fr; }
+      .kanban-search { width: 100%; }
+      .kanban-filters-right { margin-left: 0; width: 100%; }
+      .step-head { grid-template-columns: 1fr 75px; }
+      .bar-track { display: none; }
+      .event-row { grid-template-columns: 1fr; gap: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-mark"></span>
+        <span>AI Rag · Trace Admin</span>
+      </div>
+      <nav class="nav-pills" aria-label="Разделы">
+        <button type="button" class="nav-pill active" data-tab="traces">AI Traces</button>
+        <button type="button" class="nav-pill" data-tab="events">Все события (Loki)</button>
+        <button type="button" class="nav-pill" data-tab="load">Нагрузка (без LLM)</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span class="status-pill" id="loki-status"><span class="status-dot"></span>Loki: проверка</span>
+      <a class="ext-link" href="http://localhost:5179" target="_blank" rel="noopener">Открыть AI Rag ↗</a>
+    </div>
+  </header>
+
+  <div class="filters-wrap" id="traces-controls">
+    <div class="kanban-filters-bar">
+      <div class="kanban-search">
+        <span class="search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </span>
+        <input id="f-query" type="text" placeholder="Поиск по промпту, тулу или chat_id..." />
+        <button type="button" class="search-clear" id="f-query-clear" aria-label="Очистить поиск">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="priority-segment" id="status-segment" role="group" aria-label="Фильтр по статусу">
+        <button type="button" class="priority-seg-btn active" data-val="all">Все</button>
+        <button type="button" class="priority-seg-btn" data-val="ok">
+          <span class="seg-dot ok" aria-hidden="true"></span>
+          <span>OK</span>
+        </button>
+        <button type="button" class="priority-seg-btn" data-val="error">
+          <span class="seg-dot err" aria-hidden="true"></span>
+          <span>Ошибки</span>
+        </button>
+      </div>
+
+      <div class="kanban-filters-right">
+        <div class="cselect-root" id="cs-user"></div>
+        <div class="cselect-root" id="cs-hours"></div>
+        <button type="button" class="auto-pill" id="auto-refresh" aria-pressed="false">
+          <span class="status-dot"></span>
+          <span>Авто 5с</span>
+        </button>
+        <button type="button" class="btn primary" id="btn-refresh">Обновить</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="filters-wrap" id="events-controls" style="display: none;">
+    <div class="kanban-filters-bar">
+      <div class="kanban-search" style="width: 340px;">
+        <span class="search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </span>
+        <input id="e-query" type="text" placeholder="Фильтр по тексту события..." />
+        <button type="button" class="search-clear" id="e-query-clear" aria-label="Очистить фильтр">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="kanban-filters-right">
+        <div class="cselect-root" id="cs-service" style="min-width: 195px;"></div>
+        <div class="cselect-root" id="cs-e-hours"></div>
+        <button type="button" class="btn primary" id="btn-events-refresh">Обновить</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stats-strip" id="stats-strip">
+    <div class="stat-card"><span class="stat-label">Всего трейсов</span><span class="stat-val accent" id="st-total">0</span></div>
+    <div class="stat-card"><span class="stat-label">Успешно</span><span class="stat-val ok" id="st-ok">0</span></div>
+    <div class="stat-card"><span class="stat-label">Ошибки / Блоки</span><span class="stat-val err" id="st-err">0</span></div>
+    <div class="stat-card"><span class="stat-label">Среднее время</span><span class="stat-val" id="st-avg">0 ms</span></div>
+  </div>
+
+  <main class="workspace" id="traces-view">
+    <section class="panel">
+      <div class="panel-head">
+        <span>Диалоги и запросы</span>
+        <span id="list-count">0</span>
+      </div>
+      <div class="panel-scroll" id="trace-list"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <span>Waterfall выполнения (LangGraph · RAG · MCP)</span>
+        <span id="detail-id" style="font-family: var(--font-mono);"></span>
+      </div>
+      <div class="detail-scroll" id="trace-detail">
+        <div class="empty">Выберите запрос слева, чтобы увидеть полный трейс шагов, вызовы тулов и время каждого этапа.</div>
+      </div>
+    </section>
+  </main>
+
+  <section class="events-panel" id="events-view">
+    <div class="panel-head">
+      <span>Поток событий из Loki</span>
+      <span id="events-count">0</span>
+    </div>
+    <div class="panel-scroll" id="events-list" style="padding: 0;"></div>
+  </section>
+
+  <section class="load-shell" id="load-view">
+    <div class="load-cfg-grid">
+      <div class="cfg-field">
+        <label>Профиль</label>
+        <div class="cselect-root" id="cs-load-profile" style="min-width: 215px;"></div>
+      </div>
+      <div class="cfg-field">
+        <label for="ld-conc">Потоки (VU)</label>
+        <input id="ld-conc" class="cfg-input" type="number" min="1" max="300" value="60" />
+      </div>
+      <div class="cfg-field">
+        <label for="ld-rps">Лимит RPS (0=max)</label>
+        <input id="ld-rps" class="cfg-input" type="number" min="0" max="5000" value="0" />
+      </div>
+      <div class="cfg-field">
+        <label for="ld-dur">Длительность (с)</label>
+        <input id="ld-dur" class="cfg-input" type="number" min="5" max="1800" value="20" />
+      </div>
+      <div class="cfg-field">
+        <label for="ld-max">Макс. вызовов (0=∞)</label>
+        <input id="ld-max" class="cfg-input" type="number" min="0" max="100000" value="0" />
+      </div>
+      <div class="cfg-field">
+        <label for="ld-users">Юзеров</label>
+        <input id="ld-users" class="cfg-input" style="width: 82px;" type="number" min="2" max="30" value="10" />
+      </div>
+      <div class="cfg-field">
+        <label>Режим</label>
+        <div class="priority-segment" id="load-writes-seg">
+          <button type="button" class="priority-seg-btn active" data-val="1">Чтение + Запись</button>
+          <button type="button" class="priority-seg-btn" data-val="0">Только чтение</button>
+        </div>
+      </div>
+      <div class="kanban-filters-right" style="align-self: flex-end;">
+        <button type="button" class="btn primary" id="btn-load-start">Запустить тест</button>
+        <button type="button" class="btn danger" id="btn-load-stop" style="display:none;">Остановить</button>
+        <button type="button" class="btn" id="btn-load-cleanup">Очистить данные</button>
+      </div>
+    </div>
+
+    <div class="load-cfg-grid" id="llm-cfg-row" style="display:none;">
+      <div class="cfg-field">
+        <label for="ld-llm-timeout">Таймаут LLM (с)</label>
+        <input id="ld-llm-timeout" class="cfg-input" type="number" min="10" max="900" value="300" />
+      </div>
+      <div class="cfg-field">
+        <label for="ld-llm-think">Пауза между запросами VU (мс)</label>
+        <input id="ld-llm-think" class="cfg-input" type="number" min="0" max="60000" value="0" />
+      </div>
+      <div class="cfg-field">
+        <label>Контекст чата</label>
+        <div class="priority-segment" id="llm-fresh-seg">
+          <button type="button" class="priority-seg-btn active" data-val="1">Новый чат на запрос</button>
+          <button type="button" class="priority-seg-btn" data-val="0">Один чат (история растёт)</button>
+        </div>
+      </div>
+      <div class="cfg-field" style="align-self:flex-end;color:var(--muted);font-size:12px;max-width:340px;">
+        Потоки (VU) = число одновременных диалогов с агентом. Лимит чата: 20 сообщений/мин на одного юзера.
+      </div>
+    </div>
+
+    <div class="stats-strip" style="padding: 0;">
+      <div class="stat-card"><span class="stat-label">Текущий / Средний RPS</span><span class="stat-val accent" id="ld-cur-rps">0</span></div>
+      <div class="stat-card"><span class="stat-label">Пиковый RPS</span><span class="stat-val ok" id="ld-peak-rps">0</span></div>
+      <div class="stat-card"><span class="stat-label">Всего запросов</span><span class="stat-val" id="ld-total">0</span></div>
+      <div class="stat-card"><span class="stat-label">Ошибки</span><span class="stat-val err" id="ld-errs">0 (0%)</span></div>
+    </div>
+
+    <div class="summary-card" style="padding: 10px 14px; flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+      <div class="lat-pills">
+        <span class="badge accent" id="ld-phase">idle</span>
+        <span class="badge" id="ld-elapsed">0.0s</span>
+        <span class="badge" id="ld-p50">p50: 0 ms</span>
+        <span class="badge warn" id="ld-p95">p95: 0 ms</span>
+        <span class="badge error" id="ld-p99">p99: 0 ms</span>
+        <span class="badge" id="ld-max-lat">max: 0 ms</span>
+      </div>
+      <div class="lat-pills" id="ld-codes"></div>
+    </div>
+
+    <div class="load-grid">
+      <section class="panel">
+        <div class="panel-head">
+          <span>График RPS и p95 Latency (ms)</span>
+          <span style="font-family:var(--font-mono);color:var(--accent-text);">Синий: RPS · Жёлтый: p95 ms</span>
+        </div>
+        <div style="padding: 12px; flex: 1; display: flex; align-items: center;">
+          <svg id="ld-chart" viewBox="0 0 640 220" style="width:100%;height:220px;display:block;"></svg>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>Разбивка по эндпоинтам</span>
+          <span id="ld-ep-count">0</span>
+        </div>
+        <div class="panel-scroll" style="padding: 0;">
+          <table class="load-table">
+            <thead>
+              <tr>
+                <th>Эндпоинт</th>
+                <th>Вызовов</th>
+                <th>Ош.</th>
+                <th>Avg</th>
+                <th>p95</th>
+              </tr>
+            </thead>
+            <tbody id="ld-ep-body">
+              <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px;">Нажмите «Запустить тест»</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div id="llm-panel" style="display:none; flex-direction:column; gap:12px;">
+      <div class="stats-strip" style="padding:0;">
+        <div class="stat-card"><span class="stat-label">LLM в полёте / готово</span><span class="stat-val accent" id="llm-inflight">0 / 0</span></div>
+        <div class="stat-card"><span class="stat-label">Ответов в минуту</span><span class="stat-val ok" id="llm-tpm">0</span></div>
+        <div class="stat-card"><span class="stat-label">LLM latency p50 / p95</span><span class="stat-val" id="llm-lat">0 / 0 s</span></div>
+        <div class="stat-card"><span class="stat-label">Таймауты</span><span class="stat-val err" id="llm-timeouts">0</span></div>
+      </div>
+      <div class="summary-card" style="padding:10px 14px; flex-direction:row; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span class="badge" id="llm-chars">ср. ответ: 0 симв.</span>
+        <span class="badge" id="llm-tps">~0 tok/s на запрос</span>
+        <span class="badge" id="llm-minmax">min/max: 0 / 0 s</span>
+        <span class="badge warn" id="llm-mq">RabbitMQ ready: 0 · unacked: 0 · consumers: 0</span>
+      </div>
+      <div class="load-grid">
+        <section class="panel">
+          <div class="panel-head">
+            <span>Очередь RabbitMQ и LLM in-flight</span>
+            <span style="font-family:var(--font-mono);color:var(--accent-text);">Синий: in-flight · Жёлтый: mq ready · Зелёный: unacked</span>
+          </div>
+          <div style="padding:12px; flex:1; display:flex; align-items:center;">
+            <svg id="llm-chart" viewBox="0 0 640 220" style="width:100%;height:220px;display:block;"></svg>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <span>Последние LLM-запросы</span>
+            <span id="llm-recent-count">0</span>
+          </div>
+          <div class="panel-scroll" style="padding:0;">
+            <table class="load-table">
+              <thead><tr><th>t</th><th>VU / юзер</th><th>Промпт</th><th>Код</th><th>Время</th><th>Симв.</th></tr></thead>
+              <tbody id="llm-recent-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const CHEVRON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>';
+    const CHECK_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg>';
+    const USER_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+    const CLOCK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>';
+    const SERVER_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/></svg>';
+
+    let currentTab = "traces";
+    let traces = [];
+    let selectedId = null;
+    let autoRefresh = false;
+    let timer = null;
+
+    const state = {
+      status: "all",
+      user: "",
+      hours: "24",
+      service: "all",
+      eHours: "6",
+      loadProfile: "mixed",
+      loadWrites: true,
+      llmFresh: true
+    };
+    let loadPollTimer = null;
+
+    const LOAD_PROFILE_OPTIONS = [
+      { value: "mixed", label: "Смешанный REST (Все)" },
+      { value: "dm", label: "Только DM (Conversations + Msg)" },
+      { value: "tasks", label: "Только Tasks (Kanban)" },
+      { value: "chats", label: "Только Chats (Redis)" },
+      { value: "auth", label: "Только Auth (/api/auth/me)" },
+      { value: "llm_chat", label: "LLM: диалог без тулов" },
+      { value: "llm_tools", label: "LLM: с вызовом MCP-тулов" },
+      { value: "llm_mixed", label: "LLM + REST фон одновременно" }
+    ];
+
+    const HOUR_OPTIONS = [
+      { value: "1", label: "За 1 час" },
+      { value: "6", label: "За 6 часов" },
+      { value: "24", label: "За 24 часа" },
+      { value: "168", label: "За 7 дней" }
+    ];
+
+    const SERVICE_OPTIONS = [
+      { value: "all", label: "Все AI и MCP сервисы" },
+      { value: "agent_worker", label: "agent_worker" },
+      { value: "api_gateway", label: "api_gateway" },
+      { value: "chat_service", label: "chat_service" },
+      { value: "docs_sync_worker", label: "docs_sync_worker" },
+      { value: "task_mcp", label: "task_mcp" },
+      { value: "docs_mcp", label: "docs_mcp" },
+      { value: "profile_mcp", label: "profile_mcp" },
+      { value: "dm_mcp", label: "dm_mcp" },
+      { value: "image_gen_service", label: "image_gen_service" }
+    ];
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function createCustomSelect(rootEl, { options, value, iconSvg, onChange }) {
+      const selected = options.find((o) => o.value === value) || options[0];
+      rootEl.innerHTML = `
+        <button type="button" class="cselect-trigger" aria-expanded="false">
+          <span class="cselect-trigger-content">
+            ${iconSvg ? `<span class="cselect-prefix-icon">${iconSvg}</span>` : ""}
+            <span class="cselect-label">${escapeHtml(selected ? selected.label : "")}</span>
+          </span>
+          <span class="cselect-chevron">${CHEVRON_SVG}</span>
+        </button>
+        <div class="cselect-menu" role="listbox">
+          ${options.map((o) => `
+            <button type="button" class="cselect-option ${o.value === value ? "selected" : ""}" data-val="${escapeHtml(o.value)}">
+              <span>${escapeHtml(o.label)}</span>
+              ${o.value === value ? `<span class="cselect-check">${CHECK_SVG}</span>` : ""}
+            </button>
+          `).join("")}
+        </div>
+      `;
+
+      const trigger = rootEl.querySelector(".cselect-trigger");
+      trigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const wasOpen = rootEl.classList.contains("open");
+        document.querySelectorAll(".cselect-root.open").forEach((el) => el.classList.remove("open"));
+        if (!wasOpen) rootEl.classList.add("open");
+      });
+
+      rootEl.querySelectorAll(".cselect-option").forEach((opt) => {
+        opt.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const val = opt.getAttribute("data-val");
+          rootEl.classList.remove("open");
+          onChange(val);
+        });
+      });
+    }
+
+    document.addEventListener("click", () => {
+      document.querySelectorAll(".cselect-root.open").forEach((el) => el.classList.remove("open"));
+    });
+
+    function renderDropdowns(knownUsers = []) {
+      const userOptions = [{ value: "", label: "Все пользователи" }].concat(
+        knownUsers.map((u) => ({ value: u, label: "@" + u }))
+      );
+      if (state.user && !knownUsers.includes(state.user)) {
+        userOptions.push({ value: state.user, label: "@" + state.user });
+      }
+      createCustomSelect(document.getElementById("cs-user"), {
+        options: userOptions,
+        value: state.user,
+        iconSvg: USER_SVG,
+        onChange: (val) => { state.user = val; renderDropdowns(knownUsers); loadTraces(); }
+      });
+      createCustomSelect(document.getElementById("cs-hours"), {
+        options: HOUR_OPTIONS,
+        value: state.hours,
+        iconSvg: CLOCK_SVG,
+        onChange: (val) => { state.hours = val; renderDropdowns(knownUsers); loadTraces(); }
+      });
+      createCustomSelect(document.getElementById("cs-service"), {
+        options: SERVICE_OPTIONS,
+        value: state.service,
+        iconSvg: SERVER_SVG,
+        onChange: (val) => { state.service = val; renderDropdowns(knownUsers); loadEvents(); }
+      });
+      createCustomSelect(document.getElementById("cs-e-hours"), {
+        options: HOUR_OPTIONS,
+        value: state.eHours,
+        iconSvg: CLOCK_SVG,
+        onChange: (val) => { state.eHours = val; renderDropdowns(knownUsers); loadEvents(); }
+      });
+      createCustomSelect(document.getElementById("cs-load-profile"), {
+        options: LOAD_PROFILE_OPTIONS,
+        value: state.loadProfile,
+        iconSvg: SERVER_SVG,
+        onChange: (val) => { state.loadProfile = val; syncLlmCfgVisibility(); renderDropdowns(knownUsers); }
+      });
+    }
+
+    function formatTs(iso) {
+      if (!iso) return "";
+      try {
+        return new Date(iso).toLocaleString("ru-RU", {
+          day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit"
+        });
+      } catch {
+        return iso;
+      }
+    }
+
+    function nodeBadgeInfo(node, status) {
+      if (status !== "ok") return { cls: "error", color: "var(--err)" };
+      if (node === "rag_retrieve") return { cls: "ok", color: "var(--ok)" };
+      if (node === "tool_execution") return { cls: "review", color: "var(--review)" };
+      if (node === "agent_llm") return { cls: "accent", color: "var(--accent)" };
+      if (node.includes("guardrail")) return { cls: "warn", color: "var(--warn)" };
+      return { cls: "", color: "var(--muted)" };
+    }
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        const el = document.getElementById("loki-status");
+        const ready = data.loki === "ready";
+        el.className = "status-pill " + (ready ? "ok" : "err");
+        el.innerHTML = `<span class="status-dot"></span>Loki: ${ready ? "подключён" : "недоступен"}`;
+      } catch {}
+    }
+
+    async function loadTraces() {
+      const params = new URLSearchParams({
+        hours: state.hours,
+        username: state.user,
+        status: state.status,
+        q: document.getElementById("f-query").value
+      });
+      const res = await fetch("/api/traces?" + params.toString());
+      const data = await res.json();
+      traces = data.items || [];
+
+      const uniqueUsers = Array.from(new Set(traces.map((t) => t.username).filter(Boolean))).sort();
+      renderDropdowns(uniqueUsers);
+
+      const okCount = Math.max(0, (data.total || 0) - (data.error_count || 0));
+      document.getElementById("st-total").textContent = String(data.total || 0);
+      document.getElementById("st-ok").textContent = String(okCount);
+      document.getElementById("st-err").textContent = String(data.error_count || 0);
+      document.getElementById("st-avg").textContent = (data.avg_duration_ms || 0) + " ms";
+      document.getElementById("list-count").textContent = String(traces.length);
+
+      if (!traces.some((t) => t.id === selectedId)) {
+        selectedId = traces.length > 0 ? traces[0].id : null;
+      }
+      renderTraceList();
+      renderTraceDetail();
+    }
+
+    function renderTraceList() {
+      const list = document.getElementById("trace-list");
+      if (traces.length === 0) {
+        list.innerHTML = '<div class="empty">Трейсов пока нет. Отправьте сообщение в AI-чат или расширьте период.</div>';
+        return;
+      }
+      list.innerHTML = traces.map((t) => {
+        const uname = t.username || "?";
+        const toolsHtml = (t.tools_called || [])
+          .slice(0, 4)
+          .map((tool) => `<span class="tool-tag">${escapeHtml(tool)}</span>`)
+          .join("");
+        return `
+          <div class="trace-card ${t.id === selectedId ? "active" : ""}" data-id="${escapeHtml(t.id)}">
+            <div class="trace-row-top">
+              <span class="user-pill">
+                <span class="mini-avatar">${escapeHtml(uname.slice(0, 2).toUpperCase())}</span>
+                <span>@${escapeHtml(uname)}</span>
+              </span>
+              <span class="badge ${t.status === "ok" ? "ok" : "error"}">${escapeHtml(t.status)} · ${t.total_duration_ms} ms</span>
+            </div>
+            <div class="trace-msg">${escapeHtml(t.user_message || "(без текста)")}</div>
+            ${toolsHtml ? `<div class="tools-inline">${toolsHtml}</div>` : ""}
+            <div class="trace-meta">
+              <span>${formatTs(t.ts_iso)}</span>
+              <span style="font-family:var(--font-mono);">chat:${escapeHtml(t.chat_id || "-")} · ${t.steps} ш.</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      list.querySelectorAll(".trace-card").forEach((el) => {
+        el.addEventListener("click", () => {
+          selectedId = el.getAttribute("data-id");
+          renderTraceList();
+          renderTraceDetail();
+        });
+      });
+    }
+
+    function renderTraceDetail() {
+      const pane = document.getElementById("trace-detail");
+      const idEl = document.getElementById("detail-id");
+      const t = traces.find((x) => x.id === selectedId);
+      if (!t) {
+        idEl.textContent = "";
+        pane.innerHTML = '<div class="empty">Выберите запрос слева, чтобы увидеть полный трейс шагов.</div>';
+        return;
+      }
+      idEl.textContent = `chat:${t.chat_id || "-"} · user:${t.user_id || "-"}`;
+      const maxTotal = Math.max(1, Number(t.total_duration_ms) || 1);
+
+      const stepsHtml = (t.trace || []).map((step, idx) => {
+        const info = nodeBadgeInfo(String(step.node || ""), String(step.status || "ok"));
+        const dur = Number(step.duration_ms) || 0;
+        const pct = Math.min(100, Math.max(2, Math.round((dur / maxTotal) * 100)));
+        const toolLabel = step.details && step.details.tool_name ? ` · ${step.details.tool_name}` : "";
+        return `
+          <div class="step-card ${idx === 0 || step.status !== "ok" ? "open" : ""}">
+            <div class="step-head">
+              <div class="step-title">
+                <span class="badge ${info.cls}">#${step.step}</span>
+                <span>${escapeHtml(step.node)}${escapeHtml(toolLabel)}</span>
+              </div>
+              <div class="bar-track" title="${pct}% от общего времени">
+                <div class="bar-fill" style="width:${pct}%;background:${info.color};"></div>
+              </div>
+              <div class="step-dur">${dur} ms</div>
+            </div>
+            <div class="step-body">
+              <div class="step-body-top">
+                <span>Статус: <strong>${escapeHtml(step.status)}</strong> (${pct}% времени)</span>
+                <button type="button" class="btn copy-step-btn" style="padding:3px 8px;font-size:11px;">Копировать JSON</button>
+              </div>
+              <pre>${escapeHtml(JSON.stringify(step.details || {}, null, 2))}</pre>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      pane.innerHTML = `
+        <div class="summary-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="user-pill">
+              <span class="mini-avatar">${escapeHtml((t.username || "?").slice(0, 2).toUpperCase())}</span>
+              <span>@${escapeHtml(t.username)}</span>
+              <span class="badge">user_id=${t.user_id}</span>
+              <span class="badge">chat_id=${escapeHtml(t.chat_id || "-")}</span>
+            </div>
+            <span class="badge ${t.status === "ok" ? "ok" : "error"}">${t.total_duration_ms} ms · ${t.steps} шагов</span>
+          </div>
+          ${t.user_message ? `<div class="qa-block"><div class="qa-label">Запрос пользователя</div><div>${escapeHtml(t.user_message)}</div></div>` : ""}
+          ${t.reply_preview ? `<div class="qa-block"><div class="qa-label">Ответ ассистента (превью)</div><div style="color:var(--text-secondary);">${escapeHtml(t.reply_preview)}</div></div>` : ""}
+        </div>
+        <div>${stepsHtml}</div>
+      `;
+
+      pane.querySelectorAll(".step-head").forEach((head) => {
+        head.addEventListener("click", () => head.parentElement.classList.toggle("open"));
+      });
+      pane.querySelectorAll(".copy-step-btn").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const pre = btn.closest(".step-body")?.querySelector("pre");
+          if (pre) {
+            navigator.clipboard?.writeText(pre.textContent || "");
+            btn.textContent = "Скопировано";
+            setTimeout(() => { btn.textContent = "Копировать JSON"; }, 1400);
+          }
+        });
+      });
+    }
+
+    async function loadEvents() {
+      const params = new URLSearchParams({
+        hours: state.eHours,
+        service: state.service,
+        q: document.getElementById("e-query").value
+      });
+      const res = await fetch("/api/events?" + params.toString());
+      const data = await res.json();
+      const items = data.items || [];
+      document.getElementById("events-count").textContent = String(items.length);
+      const wrap = document.getElementById("events-list");
+      if (items.length === 0) {
+        wrap.innerHTML = '<div class="empty">Событий не найдено за выбранный период.</div>';
+        return;
+      }
+      wrap.innerHTML = items.map((ev) => `
+        <div class="event-row">
+          <span style="font-family:var(--font-mono);color:var(--muted);">${formatTs(ev.ts_iso)}</span>
+          <span class="badge accent">${escapeHtml(ev.service)}</span>
+          <pre>${escapeHtml(ev.line)}</pre>
+        </div>
+      `).join("");
+    }
+
+    // Wire search inputs with clear buttons
+    function wireSearch(inputId, clearId, onSearch) {
+      const inp = document.getElementById(inputId);
+      const clr = document.getElementById(clearId);
+      let deb = null;
+      inp.addEventListener("input", () => {
+        clr.classList.toggle("visible", inp.value.length > 0);
+        clearTimeout(deb);
+        deb = setTimeout(onSearch, 250);
+      });
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { clearTimeout(deb); onSearch(); }
+      });
+      clr.addEventListener("click", () => {
+        inp.value = "";
+        clr.classList.remove("visible");
+        onSearch();
+      });
+    }
+
+    wireSearch("f-query", "f-query-clear", loadTraces);
+    wireSearch("e-query", "e-query-clear", loadEvents);
+
+    document.querySelectorAll("#status-segment .priority-seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.status = btn.getAttribute("data-val");
+        document.querySelectorAll("#status-segment .priority-seg-btn").forEach((b) =>
+          b.classList.toggle("active", b === btn)
+        );
+        loadTraces();
+      });
+    });
+
+    document.querySelectorAll(".nav-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentTab = btn.getAttribute("data-tab");
+        document.querySelectorAll(".nav-pill").forEach((b) => b.classList.toggle("active", b === btn));
+        const isTraces = currentTab === "traces";
+        const isEvents = currentTab === "events";
+        const isLoad = currentTab === "load";
+        document.getElementById("traces-view").style.display = isTraces ? "grid" : "none";
+        document.getElementById("traces-controls").style.display = isTraces ? "block" : "none";
+        document.getElementById("stats-strip").style.display = isTraces ? "grid" : "none";
+        document.getElementById("events-view").style.display = isEvents ? "flex" : "none";
+        document.getElementById("events-controls").style.display = isEvents ? "block" : "none";
+        document.getElementById("load-view").style.display = isLoad ? "flex" : "none";
+        if (isEvents) loadEvents();
+        if (isLoad) refreshLoadStatus();
+      });
+    });
+
+    async function refreshLoadStatus() {
+      try {
+        const res = await fetch("/api/load/status");
+        const d = await res.json();
+        renderLoadStatus(d);
+        if (d.running && !loadPollTimer) {
+          loadPollTimer = setInterval(refreshLoadStatus, 500);
+        } else if (!d.running && loadPollTimer) {
+          clearInterval(loadPollTimer);
+          loadPollTimer = null;
+        }
+      } catch {}
+    }
+
+    function renderLoadStatus(d) {
+      document.getElementById("ld-cur-rps").textContent = d.running
+        ? `${d.current_rps} RPS`
+        : `${d.avg_rps} avg`;
+      document.getElementById("ld-peak-rps").textContent = `${d.peak_rps} RPS`;
+      document.getElementById("ld-total").textContent = String(d.total_requests || 0);
+      document.getElementById("ld-errs").textContent = `${d.failed_requests || 0} (${d.error_rate || 0}%)`;
+
+      const ph = document.getElementById("ld-phase");
+      ph.textContent = d.error ? `error: ${d.error}` : d.phase;
+      ph.className = "badge " + (d.phase === "running" ? "ok" : d.phase === "error" ? "error" : "accent");
+
+      document.getElementById("ld-elapsed").textContent = `${d.elapsed_sec || 0}s`;
+      const lat = d.latency || {};
+      document.getElementById("ld-p50").textContent = `p50: ${lat.p50_ms || 0} ms`;
+      document.getElementById("ld-p95").textContent = `p95: ${lat.p95_ms || 0} ms`;
+      document.getElementById("ld-p99").textContent = `p99: ${lat.p99_ms || 0} ms`;
+      document.getElementById("ld-max-lat").textContent = `max: ${lat.max_ms || 0} ms`;
+
+      document.getElementById("btn-load-start").style.display = d.running ? "none" : "inline-flex";
+      document.getElementById("btn-load-stop").style.display = d.running ? "inline-flex" : "none";
+
+      const codes = d.status_codes || {};
+      document.getElementById("ld-codes").innerHTML = Object.entries(codes)
+        .map(([k, v]) => `<span class="badge ${k.startsWith("2") ? "ok" : "error"}">${escapeHtml(k)}: ${v}</span>`)
+        .join("");
+
+      const eps = d.endpoints || [];
+      document.getElementById("ld-ep-count").textContent = String(eps.length);
+      document.getElementById("ld-ep-body").innerHTML = eps.length
+        ? eps.map((e) => `
+            <tr>
+              <td>${escapeHtml(e.name)}</td>
+              <td>${e.count}</td>
+              <td style="color:${e.errors > 0 ? "var(--err-text)" : "var(--muted)"};">${e.errors}</td>
+              <td>${e.avg_ms} ms</td>
+              <td style="color:var(--warn-text);">${e.p95_ms} ms</td>
+            </tr>
+          `).join("")
+        : '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px;">Нет данных</td></tr>';
+
+      renderLoadChart(d.timeline || []);
+      renderLlmPanel(d);
+    }
+
+    function isLlmProfile(p) { return typeof p === "string" && p.startsWith("llm_"); }
+
+    function syncLlmCfgVisibility() {
+      const on = isLlmProfile(state.loadProfile);
+      document.getElementById("llm-cfg-row").style.display = on ? "flex" : "none";
+      if (on) {
+        const conc = document.getElementById("ld-conc");
+        if (Number(conc.value) > 20) conc.value = "4";
+        const dur = document.getElementById("ld-dur");
+        if (Number(dur.value) < 60) dur.value = "120";
+      }
+    }
+
+    function renderLlmPanel(d) {
+      const panel = document.getElementById("llm-panel");
+      const llm = d.llm;
+      if (!llm) { panel.style.display = "none"; return; }
+      panel.style.display = "flex";
+      const sec = (ms) => (Number(ms || 0) / 1000).toFixed(1);
+      document.getElementById("llm-inflight").textContent = `${llm.in_flight} / ${llm.completed}`;
+      document.getElementById("llm-tpm").textContent = String(llm.throughput_per_min);
+      document.getElementById("llm-lat").textContent = `${sec(llm.latency_ms.p50)} / ${sec(llm.latency_ms.p95)} s`;
+      document.getElementById("llm-timeouts").textContent = String(llm.timeouts);
+      document.getElementById("llm-chars").textContent = `ср. ответ: ${llm.avg_reply_chars} симв.`;
+      document.getElementById("llm-tps").textContent = `~${llm.approx_tokens_per_sec_per_request} tok/s на запрос`;
+      document.getElementById("llm-minmax").textContent = `min/max: ${sec(llm.latency_ms.min)} / ${sec(llm.latency_ms.max)} s`;
+      const tl = d.timeline || [];
+      const last = tl.length ? tl[tl.length - 1] : {};
+      document.getElementById("llm-mq").textContent =
+        `RabbitMQ ready: ${last.mq_ready || 0} · unacked: ${last.mq_unacked || 0} · consumers: ${last.mq_consumers || 0}`;
+
+      const recent = (llm.recent || []).slice().reverse();
+      document.getElementById("llm-recent-count").textContent = String(recent.length);
+      document.getElementById("llm-recent-body").innerHTML = recent.length
+        ? recent.map((r) => `
+            <tr>
+              <td>${r.at_sec}s</td>
+              <td>#${r.vu} · ${escapeHtml(r.user)}</td>
+              <td title="${escapeHtml(r.prompt)}">${escapeHtml(r.prompt.slice(0, 42))}…</td>
+              <td><span class="badge ${String(r.status).startsWith("2") ? "ok" : "error"}">${escapeHtml(String(r.status))}</span></td>
+              <td>${sec(r.ms)} s</td>
+              <td>${r.reply_chars}</td>
+            </tr>`).join("")
+        : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px;">Ожидание первых ответов LLM…</td></tr>';
+
+      renderLlmChart(tl);
+    }
+
+    function renderLlmChart(points) {
+      const svg = document.getElementById("llm-chart");
+      if (!points.length) {
+        svg.innerHTML = '<text x="320" y="110" text-anchor="middle" fill="var(--muted)" font-size="13">График появится во время теста</text>';
+        return;
+      }
+      const W = 640, H = 220, PAD_L = 42, PAD_R = 16, PAD_T = 16, PAD_B = 26;
+      const plotW = W - PAD_L - PAD_R, plotH = H - PAD_T - PAD_B;
+      const maxV = Math.max(2, ...points.map((p) => Math.max(p.llm_in_flight || 0, p.mq_ready || 0, p.mq_unacked || 0)));
+      const xFor = (i) => PAD_L + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
+      const y = (v) => PAD_T + plotH - ((v || 0) / maxV) * plotH;
+      const path = (key) => points.map((p, i) => `${i === 0 ? "M" : "L"}${xFor(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(" ");
+      svg.innerHTML = `
+        <line x1="${PAD_L}" y1="${PAD_T}" x2="${PAD_L}" y2="${PAD_T + plotH}" stroke="var(--border)" />
+        <line x1="${PAD_L}" y1="${PAD_T + plotH}" x2="${W - PAD_R}" y2="${PAD_T + plotH}" stroke="var(--border)" />
+        <text x="${PAD_L - 6}" y="${PAD_T + 8}" text-anchor="end" fill="var(--muted)" font-size="11" font-family="monospace">${maxV}</text>
+        <text x="${PAD_L - 6}" y="${PAD_T + plotH}" text-anchor="end" fill="var(--muted)" font-size="11" font-family="monospace">0</text>
+        <path d="${path("llm_in_flight")}" fill="none" stroke="var(--accent)" stroke-width="2.2" />
+        <path d="${path("mq_ready")}" fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="4 3" />
+        <path d="${path("mq_unacked")}" fill="none" stroke="var(--ok, #22c55e)" stroke-width="1.8" />
+      `;
+    }
+
+    document.querySelectorAll("#llm-fresh-seg .priority-seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.llmFresh = btn.getAttribute("data-val") === "1";
+        document.querySelectorAll("#llm-fresh-seg .priority-seg-btn").forEach((b) =>
+          b.classList.toggle("active", b === btn)
+        );
+      });
+    });
+
+    function renderLoadChart(points) {
+      const svg = document.getElementById("ld-chart");
+      if (!points.length) {
+        svg.innerHTML = '<text x="320" y="110" text-anchor="middle" fill="var(--muted)" font-size="13">График появится во время теста</text>';
+        return;
+      }
+      const W = 640, H = 220, PAD_L = 42, PAD_R = 42, PAD_T = 16, PAD_B = 26;
+      const plotW = W - PAD_L - PAD_R;
+      const plotH = H - PAD_T - PAD_B;
+      const maxRps = Math.max(10, ...points.map((p) => p.rps));
+      const maxLat = Math.max(10, ...points.map((p) => p.p95_ms));
+
+      const xFor = (i) => PAD_L + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
+      const yRps = (v) => PAD_T + plotH - (v / maxRps) * plotH;
+      const yLat = (v) => PAD_T + plotH - (v / maxLat) * plotH;
+
+      const rpsPath = points.map((p, i) => `${i === 0 ? "M" : "L"}${xFor(i).toFixed(1)},${yRps(p.rps).toFixed(1)}`).join(" ");
+      const latPath = points.map((p, i) => `${i === 0 ? "M" : "L"}${xFor(i).toFixed(1)},${yLat(p.p95_ms).toFixed(1)}`).join(" ");
+
+      svg.innerHTML = `
+        <line x1="${PAD_L}" y1="${PAD_T}" x2="${PAD_L}" y2="${PAD_T + plotH}" stroke="var(--border)" />
+        <line x1="${PAD_L}" y1="${PAD_T + plotH}" x2="${W - PAD_R}" y2="${PAD_T + plotH}" stroke="var(--border)" />
+        <text x="${PAD_L - 6}" y="${PAD_T + 8}" text-anchor="end" fill="var(--accent-text)" font-size="11" font-family="monospace">${Math.round(maxRps)}</text>
+        <text x="${PAD_L - 6}" y="${PAD_T + plotH}" text-anchor="end" fill="var(--muted)" font-size="11" font-family="monospace">0</text>
+        <text x="${W - PAD_R + 6}" y="${PAD_T + 8}" text-anchor="start" fill="var(--warn-text)" font-size="11" font-family="monospace">${Math.round(maxLat)}ms</text>
+        <path d="${rpsPath}" fill="none" stroke="var(--accent)" stroke-width="2.2" />
+        <path d="${latPath}" fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="4 3" />
+      `;
+    }
+
+    document.querySelectorAll("#load-writes-seg .priority-seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.loadWrites = btn.getAttribute("data-val") === "1";
+        document.querySelectorAll("#load-writes-seg .priority-seg-btn").forEach((b) =>
+          b.classList.toggle("active", b === btn)
+        );
+      });
+    });
+
+    document.getElementById("btn-load-start").addEventListener("click", async () => {
+      const payload = {
+        profile: state.loadProfile,
+        concurrency: Math.max(1, Math.min(300, Number(document.getElementById("ld-conc").value) || 50)),
+        target_rps: Math.max(0, Math.min(5000, Number(document.getElementById("ld-rps").value) || 0)),
+        duration_sec: Math.max(5, Math.min(1800, Number(document.getElementById("ld-dur").value) || 20)),
+        max_requests: Math.max(0, Math.min(100000, Number(document.getElementById("ld-max").value) || 0)),
+        users_count: Math.max(2, Math.min(30, Number(document.getElementById("ld-users").value) || 10)),
+        include_writes: state.loadWrites,
+        llm_timeout_sec: Math.max(10, Math.min(900, Number(document.getElementById("ld-llm-timeout").value) || 300)),
+        llm_think_time_ms: Math.max(0, Math.min(60000, Number(document.getElementById("ld-llm-think").value) || 0)),
+        llm_fresh_chat: state.llmFresh
+      };
+      await fetch("/api/load/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      refreshLoadStatus();
+    });
+
+    document.getElementById("btn-load-stop").addEventListener("click", async () => {
+      await fetch("/api/load/stop", { method: "POST" });
+      refreshLoadStatus();
+    });
+
+    document.getElementById("btn-load-cleanup").addEventListener("click", async () => {
+      const btn = document.getElementById("btn-load-cleanup");
+      btn.textContent = "Очистка...";
+      try {
+        await fetch("/api/load/cleanup", { method: "POST" });
+        btn.textContent = "Очищено ✓";
+      } catch {
+        btn.textContent = "Ошибка";
+      }
+      setTimeout(() => { btn.textContent = "Очистить данные"; }, 1800);
+    });
+
+    document.getElementById("btn-refresh").addEventListener("click", loadTraces);
+    document.getElementById("btn-events-refresh").addEventListener("click", loadEvents);
+    document.getElementById("auto-refresh").addEventListener("click", (e) => {
+      autoRefresh = !autoRefresh;
+      const btn = e.currentTarget;
+      btn.classList.toggle("active", autoRefresh);
+      btn.setAttribute("aria-pressed", String(autoRefresh));
+      if (timer) clearInterval(timer);
+      timer = autoRefresh
+        ? setInterval(() => (currentTab === "traces" ? loadTraces() : loadEvents()), 5000)
+        : null;
+    });
+
+    renderDropdowns();
+    checkHealth();
+    loadTraces();
+  </script>
+</body>
+</html>

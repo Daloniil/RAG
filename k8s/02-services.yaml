@@ -1,0 +1,396 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chat-service
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chat-service
+  template:
+    metadata:
+      labels:
+        app: chat-service
+    spec:
+      containers:
+        - name: chat-service
+          image: dev-registry:5050/ai-rag-chat-service:latest
+          ports:
+            - containerPort: 3001
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3001
+            initialDelaySeconds: 2
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          env:
+            - name: PORT
+              value: "3001"
+            - name: REDIS_URL
+              value: "redis://host.k3d.internal:6379/0"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chat-service
+  namespace: ai-rag
+spec:
+  selector:
+    app: chat-service
+  ports:
+    - port: 3001
+      targetPort: 3001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-service
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: task-service
+  template:
+    metadata:
+      labels:
+        app: task-service
+    spec:
+      containers:
+        - name: task-service
+          image: dev-registry:5050/ai-rag-task-service:latest
+          ports:
+            - containerPort: 3002
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3002
+            initialDelaySeconds: 2
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          env:
+            - name: PORT
+              value: "3002"
+            - name: DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:6433/task_db"
+            - name: REDIS_URL
+              value: "redis://redis-cache:6379/0"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672/"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: task-service
+  namespace: ai-rag
+spec:
+  selector:
+    app: task-service
+  ports:
+    - port: 3002
+      targetPort: 3002
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: profile-service
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: profile-service
+  template:
+    metadata:
+      labels:
+        app: profile-service
+    spec:
+      containers:
+        - name: profile-service
+          image: dev-registry:5050/ai-rag-profile-service:latest
+          ports:
+            - containerPort: 3003
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3003
+            initialDelaySeconds: 2
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          env:
+            - name: PORT
+              value: "3003"
+            - name: DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:6432/profile_db"
+            - name: DATABASE_READ_URL_1
+              value: "postgresql://postgres:postgres@host.k3d.internal:6432/profile_db"
+            - name: DATABASE_READ_URL_2
+              value: "postgresql://postgres:postgres@host.k3d.internal:6432/profile_db"
+            - name: S3_ENDPOINT_URL
+              value: "http://host.k3d.internal:9000"
+            - name: S3_FILER_URL
+              value: "http://host.k3d.internal:8888"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: profile-service
+  namespace: ai-rag
+spec:
+  selector:
+    app: profile-service
+  ports:
+    - port: 3003
+      targetPort: 3003
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dm-service
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dm-service
+  template:
+    metadata:
+      labels:
+        app: dm-service
+    spec:
+      containers:
+        - name: dm-service
+          image: dev-registry:5050/ai-rag-dm-service:latest
+          ports:
+            - containerPort: 3005
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3005
+            initialDelaySeconds: 2
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          envFrom:
+            - secretRef:
+                name: app-env
+          env:
+            - name: PORT
+              value: "3005"
+            - name: DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:6433/dm_db"
+            - name: REDIS_URL
+              value: "redis://redis-cache:6379/0"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672/"
+            - name: TASK_SERVICE_URL
+              value: "http://task-service:3002"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dm-service
+  namespace: ai-rag
+spec:
+  selector:
+    app: dm-service
+  ports:
+    - port: 3005
+      targetPort: 3005
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: image-gen-service
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: image-gen-service
+  template:
+    metadata:
+      labels:
+        app: image-gen-service
+    spec:
+      containers:
+        - name: image-gen-service
+          image: dev-registry:5050/ai-rag-image-gen-service:latest
+          ports:
+            - containerPort: 3004
+          env:
+            - name: PORT
+              value: "3004"
+            - name: DRAW_THINGS_URL
+              value: "http://host.k3d.internal:7860"
+            - name: PROFILE_SERVICE_URL
+              value: "http://profile-service:3003"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: image-gen-service
+  namespace: ai-rag
+spec:
+  selector:
+    app: image-gen-service
+  ports:
+    - port: 3004
+      targetPort: 3004
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: auth-service
+  template:
+    metadata:
+      labels:
+        app: auth-service
+    spec:
+      containers:
+        - name: auth-service
+          image: dev-registry:5050/ai-rag-auth-service:latest
+          ports:
+            - containerPort: 3007
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3007
+            initialDelaySeconds: 2
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          envFrom:
+            - secretRef:
+                name: app-env
+          env:
+            - name: PORT
+              value: "3007"
+            - name: DATABASE_URL
+              value: "postgresql://postgres:postgres@host.k3d.internal:6432/auth_db"
+            - name: DATABASE_READ_URL_1
+              value: "postgresql://postgres:postgres@host.k3d.internal:6432/auth_db"
+            - name: DATABASE_READ_URL_2
+              value: "postgresql://postgres:postgres@host.k3d.internal:6432/auth_db"
+            - name: PROFILE_SERVICE_URL
+              value: "http://profile-service:3003"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672/"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: ai-rag
+spec:
+  selector:
+    app: auth-service
+  ports:
+    - port: 3007
+      targetPort: 3007
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: ai-rag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+    spec:
+      containers:
+        - name: api-gateway
+          image: dev-registry:5050/ai-rag-api-gateway:latest
+          ports:
+            - containerPort: 8010
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8010
+            initialDelaySeconds: 3
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          envFrom:
+            - secretRef:
+                name: app-env
+          env:
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://postgres:postgres@host.k3d.internal:6432/ai_agent_db"
+            - name: DATABASE_READ_URL
+              value: "postgresql+asyncpg://postgres:postgres@host.k3d.internal:6432/ai_agent_db"
+            - name: RABBITMQ_URL
+              value: "amqp://guest:guest@rabbitmq:5672/"
+            - name: REDIS_URL
+              value: "redis://redis-cache:6379/0"
+            - name: CHAT_SERVICE_URL
+              value: "http://chat-service:3001"
+            - name: TASK_SERVICE_URL
+              value: "http://task-service:3002"
+            - name: PROFILE_SERVICE_URL
+              value: "http://profile-service:3003"
+            - name: DM_SERVICE_URL
+              value: "http://dm-service:3005"
+            - name: AUTH_SERVICE_URL
+              value: "http://auth-service:3007"
+            - name: WHISPER_URL
+              value: "http://whisper:8000"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: ai-rag
+spec:
+  selector:
+    app: api-gateway
+  ports:
+    - port: 8010
+      targetPort: 8010

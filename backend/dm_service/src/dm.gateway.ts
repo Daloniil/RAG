@@ -4,8 +4,14 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from "@nestjs/websockets";
+import jwt, { Algorithm } from "jsonwebtoken";
 import { Server, Socket } from "socket.io";
 import { DmMessageEntity } from "./entities/dm-message.entity";
+
+const JWT_SECRET =
+  process.env.JWT_SECRET_KEY ||
+  "dev-super-secret-jwt-key-change-in-prod-9f8e7d6c5b4a";
+const JWT_ALGORITHM = (process.env.JWT_ALGORITHM || "HS256") as Algorithm;
 
 @WebSocketGateway({
   path: "/dm-socket.io",
@@ -15,28 +21,56 @@ export class DmGateway implements OnGatewayConnection {
   @WebSocketServer()
   server!: Server;
 
+  private extractToken(client: Socket): string {
+    const authToken = client.handshake.auth?.token;
+    if (typeof authToken === "string" && authToken.trim()) {
+      return authToken.trim();
+    }
+    const header = client.handshake.headers?.authorization;
+    if (typeof header === "string" && header.toLowerCase().startsWith("bearer ")) {
+      return header.slice(7).trim();
+    }
+    return "";
+  }
+
   handleConnection(client: Socket) {
-    const username =
-      typeof client.handshake.query?.username === "string"
-        ? client.handshake.query.username.trim()
-        : "";
-    if (username) {
+    const token = this.extractToken(client);
+    if (!token) {
+      client.disconnect(true);
+      return;
+    }
+    try {
+      const payload = jwt.verify(token, JWT_SECRET, {
+        algorithms: [JWT_ALGORITHM],
+      }) as jwt.JwtPayload;
+      const username = typeof payload.username === "string" ? payload.username.trim() : "";
+      if (!username) {
+        client.disconnect(true);
+        return;
+      }
+      client.data.username = username;
       client.join(`user:${username}`);
+    } catch {
+      client.disconnect(true);
     }
   }
 
   @SubscribeMessage("dm:join")
-  handleJoin(client: Socket, username: string) {
-    if (typeof username === "string" && username.trim()) {
-      client.join(`user:${username.trim()}`);
+  handleJoin(client: Socket) {
+    const verifiedUsername =
+      typeof client.data.username === "string" ? client.data.username : "";
+    if (verifiedUsername) {
+      client.join(`user:${verifiedUsername}`);
     }
   }
 
   @SubscribeMessage("dm:typing")
-  handleTyping(_client: Socket, payload: { from?: string; to?: string; typing?: boolean }) {
-    if (payload?.from && payload?.to) {
+  handleTyping(client: Socket, payload: { to?: string; typing?: boolean }) {
+    const verifiedUsername =
+      typeof client.data.username === "string" ? client.data.username : "";
+    if (verifiedUsername && payload?.to) {
       this.server?.to(`user:${payload.to}`).emit("dm:typing", {
-        from: payload.from,
+        from: verifiedUsername,
         typing: Boolean(payload.typing),
       });
     }
@@ -70,5 +104,9 @@ export class DmGateway implements OnGatewayConnection {
       reader_username: readerUsername,
       peer_username: peerUsername,
     });
+  }
+
+  emitNotification(targetUsername: string, payload: Record<string, unknown>) {
+    this.server?.to(`user:${targetUsername}`).emit("dm:notification", payload);
   }
 }

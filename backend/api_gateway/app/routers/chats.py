@@ -147,7 +147,6 @@ async def send_chat_message(
 
     reply_text = worker_resp.get("reply", "")
     reply_attachments = worker_resp.get("attachments", [])
-    trace = worker_resp.get("trace", [])
 
     assistant_msg = await _chat_req(
         "POST",
@@ -157,7 +156,6 @@ async def send_chat_message(
             "role": "assistant",
             "content": reply_text,
             "attachments": reply_attachments,
-            "trace_json": trace,
         },
     )
     updated_chat = await _chat_req("GET", f"/chats/{chat_id}", current_user.id)
@@ -174,7 +172,6 @@ async def send_chat_message(
         user_message=ChatMessageOut(**user_msg),
         assistant_message=ChatMessageOut(**assistant_msg),
         profile_updated=bool(worker_resp.get("profile_updated", False)),
-        trace=trace,
     )
 
 

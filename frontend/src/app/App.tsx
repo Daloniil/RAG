@@ -28,7 +28,6 @@ import {
 } from "../shared/ui/Icons";
 import { ChatInfoDrawer, ChatInfoTab } from "../widgets/chat-info/ChatInfoDrawer";
 import { downloadAttachment } from "../shared/lib/media";
-import { InspectorPanel, InspectorTab } from "../widgets/inspector/InspectorPanel";
 import { MarkdownContent } from "../shared/ui/MarkdownContent";
 import { FloatingAiBubble } from "../widgets/floating-ai/FloatingAiBubble";
 import { BoardPage } from "../pages/board/BoardPage";
@@ -42,10 +41,6 @@ import {
   ChatAttachment,
   ChatMessage,
   ChatSession,
-  IndexedDocItem,
-  MemoryItem,
-  ToolSchema,
-  TraceStep,
   User,
 } from "../shared/types";
 
@@ -161,17 +156,11 @@ export function App() {
   const boardTaskId = useUiStore((s) => s.boardTaskId);
   const quickTaskId = useUiStore((s) => s.quickTaskId);
   const viewingUsername = useUiStore((s) => s.viewingUsername);
-  const showInspector = useUiStore((s) => s.showInspector);
-  const wideInspector = useUiStore((s) => s.wideInspector);
-  const activeTab = useUiStore((s) => s.activeTab);
   const showProfileModal = useUiStore((s) => s.showProfileModal);
   const setPageView = useUiStore((s) => s.setPageView);
   const setBoardTaskId = useUiStore((s) => s.setBoardTaskId);
   const setQuickTaskId = useUiStore((s) => s.setQuickTaskId);
   const setViewingUsername = useUiStore((s) => s.setViewingUsername);
-  const setShowInspector = useUiStore((s) => s.setShowInspector);
-  const toggleWideInspector = useUiStore((s) => s.toggleWideInspector);
-  const setActiveTab = useUiStore((s) => s.setActiveTab);
   const setShowProfileModal = useUiStore((s) => s.setShowProfileModal);
 
   const dmPeer = useDmStore((s) => s.selectedPeer);
@@ -236,12 +225,6 @@ export function App() {
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
-
-  // Inspector data
-  const [tools, setTools] = useState<ToolSchema[]>([]);
-  const [memoryNs, setMemoryNs] = useState<string>("");
-  const [memories, setMemories] = useState<MemoryItem[]>([]);
-  const [docs, setDocs] = useState<IndexedDocItem[]>([]);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const whisperRecorderRef = useRef<ActiveVoiceRecorder | null>(null);
@@ -326,16 +309,7 @@ export function App() {
     setLoadingChats(true);
     setLoadingChatMessages(true);
     try {
-      const [chatList, toolsRes, memRes, docsRes] = await Promise.all([
-        api.getChats(),
-        api.getTools().catch(() => ({ tools: [] })),
-        api.getMemory().catch(() => ({ namespace: "", memories: [] })),
-        api.getDocs().catch(() => []),
-      ]);
-      setTools(toolsRes.tools);
-      setMemoryNs(memRes.namespace);
-      setMemories(memRes.memories);
-      setDocs(docsRes);
+      const chatList = await api.getChats();
 
       if (chatList.length > 0) {
         setChats(chatList);
@@ -456,23 +430,12 @@ export function App() {
     }
   }
 
-  const refreshSideData = useCallback(async () => {
-    const [memRes, docsRes] = await Promise.all([
-      api.getMemory().catch(() => ({ namespace: memoryNs, memories: [] })),
-      api.getDocs().catch(() => []),
-    ]);
-    setMemoryNs(memRes.namespace);
-    setMemories(memRes.memories);
-    setDocs(docsRes);
-  }, [memoryNs]);
-
   function handleLogout() {
     logoutStore();
     setUrlChatId(null, true);
     setChats([]);
     setActiveChatId(null);
     setMessages([]);
-    setMemories([]);
     setSelectedMsgId(null);
   }
 
@@ -667,7 +630,6 @@ export function App() {
       if (resp.profile_updated) {
         api.me().then(setUser).catch(() => {});
       }
-      await refreshSideData();
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setChatError(err instanceof Error ? err.message : "Не удалось отправить сообщение");
@@ -784,18 +746,7 @@ export function App() {
     await sendTextMessage(input);
   }
 
-  async function handleDeleteMemory(id: string) {
-    try {
-      await api.deleteMemory(id);
-      setMemories((prev) => prev.filter((m) => m.id !== id));
-    } catch (err) {
-      console.error(err);
-    }
-  }
-
   const activeChat = chats.find((c) => c.id === activeChatId) || null;
-  const selectedTrace: TraceStep[] =
-    messages.find((m) => m.id === selectedMsgId)?.trace_json || [];
 
   if (authLoading) {
     return (
@@ -806,7 +757,7 @@ export function App() {
             <span>AI Rag</span>
           </div>
         </header>
-        <main className="workspace inspector-hidden">
+        <main className="workspace">
           <aside className="chats-sidebar">
             <div className="chats-list">
               <div className="skeleton-chat-list">
@@ -863,15 +814,7 @@ export function App() {
           onOpenUserProfile={(uname) => setViewingUsername(uname)}
         />
       ) : (
-        <main
-          className={`workspace ${
-            !showInspector
-              ? "inspector-hidden"
-              : wideInspector
-              ? "inspector-wide"
-              : ""
-          }`}
-        >
+        <main className="workspace">
           <ChatSidebar
             chats={chats}
             activeChatId={activeChatId}
@@ -933,19 +876,6 @@ export function App() {
                   <IconInfo size={13} />
                   <span>О чате</span>
                 </button>
-                {selectedTrace.length > 0 && !showInspector && (
-                  <button
-                    type="button"
-                    className="ghost-btn compact"
-                    onClick={() => {
-                      setShowInspector(true);
-                      setActiveTab("trace");
-                    }}
-                  >
-                    <IconActivity size={13} />
-                    <span>Показать трассировку</span>
-                  </button>
-                )}
               </div>
             </div>
 
@@ -1008,7 +938,6 @@ export function App() {
                     const reactionsEntries = Object.entries(m.reactions || {}).filter(
                       ([, users]) => users.length > 0
                     );
-                    const hasTrace = m.role === "assistant" && Boolean(m.trace_json?.length);
                     const isBeingEdited = editingMsg?.id === m.id;
                     return (
                       <div
@@ -1019,15 +948,7 @@ export function App() {
                         }`}
                       >
                         <div
-                          className={`msg ${m.role} ${showInspector && m.role === "assistant" ? "clickable" : ""} ${
-                            showInspector && m.id === selectedMsgId ? "selected" : ""
-                          } ${isBeingEdited ? "editing" : ""}`}
-                          onClick={() => {
-                            if (m.role === "assistant" && showInspector) {
-                              setSelectedMsgId(m.id);
-                              setActiveTab("trace");
-                            }
-                          }}
+                          className={`msg ${m.role} ${isBeingEdited ? "editing" : ""}`}
                         >
                           {m.reply_to && (
                             <div className={`msg-reply-quote ${m.role}`}>
@@ -1069,9 +990,6 @@ export function App() {
                             {isBeingEdited && <span className="msg-editing-tag">редактируется</span>}
                             {m.edited_at && !isBeingEdited && <span>изменено</span>}
                             <span className="mono">{formatMsgTime(m.created_at)}</span>
-                            {hasTrace && showInspector && (
-                              <span className="mono">· {m.trace_json!.length} ш.</span>
-                            )}
                           </div>
                         </div>
 
@@ -1138,23 +1056,6 @@ export function App() {
                               >
                                 <IconEdit size={13} />
                                 <span>{isBeingEdited ? "Отмена" : "Изменить"}</span>
-                              </button>
-                            )}
-
-                            {hasTrace && (
-                              <button
-                                type="button"
-                                className="msg-action-btn"
-                                onClick={() => {
-                                  setSelectedMsgId(m.id);
-                                  setActiveTab("trace");
-                                  setShowInspector(true);
-                                }}
-                                title="Открыть трассировку ответа"
-                                aria-label="Открыть трассировку ответа"
-                              >
-                                <IconActivity size={13} />
-                                <span>Trace ({m.trace_json!.length})</span>
                               </button>
                             )}
 
@@ -1434,24 +1335,6 @@ export function App() {
               </div>
             </div>
           </section>
-
-          {showInspector && (
-            <InspectorPanel
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              wide={wideInspector}
-              onToggleWide={toggleWideInspector}
-              selectedTrace={selectedTrace}
-              tools={tools}
-              memoryNs={memoryNs}
-              username={user.username}
-              memories={memories}
-              onDeleteMemory={handleDeleteMemory}
-              docs={docs}
-              onDocsUpdated={setDocs}
-              onRefreshSideData={refreshSideData}
-            />
-          )}
         </main>
       )}
 

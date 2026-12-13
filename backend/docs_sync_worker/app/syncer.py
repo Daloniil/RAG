@@ -204,3 +204,20 @@ class DocsSyncService:
         await asyncio.to_thread(write_docx_text, target, content)
         stats = await self.sync_once()
         return {"status": "updated", "file_path": rel_path, "sync_stats": stats}
+
+    async def create_doc(self, rel_path: str, content: str) -> dict[str, Any]:
+        target = self._resolve_safe_docx_path(rel_path)
+        if target.exists():
+            raise FileExistsError(f"Document already exists: {rel_path}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(write_docx_text, target, content)
+        stats = await self.sync_once()
+        return {"status": "created", "file_path": rel_path, "sync_stats": stats}
+
+    async def delete_doc(self, rel_path: str) -> dict[str, Any]:
+        target = self._resolve_safe_docx_path(rel_path)
+        if not target.is_file():
+            raise FileNotFoundError(f"Document not found: {rel_path}")
+        await asyncio.to_thread(target.unlink)
+        stats = await self.sync_once()
+        return {"status": "deleted", "file_path": rel_path, "sync_stats": stats}

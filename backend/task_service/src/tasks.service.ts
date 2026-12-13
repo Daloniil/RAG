@@ -6,10 +6,13 @@ import {
   OnModuleInit,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
+import Redis, { Cluster } from "ioredis";
+import { L1Cache } from "./shared/cache/l1-cache";
 import { DataSource, In, Repository } from "typeorm";
 import { BoardTaskCommentEntity } from "./entities/board-task-comment.entity";
 import { BoardTaskEntity, TaskAttachment } from "./entities/board-task.entity";
 import { UserEntity } from "./entities/user.entity";
+import { EventsPublisher } from "./events.publisher";
 import { TasksGateway } from "./tasks.gateway";
 
 const VALID_STATUSES = new Set(["todo", "in_progress", "review", "done"]);
@@ -50,10 +53,22 @@ export class TasksService implements OnModuleInit {
     @InjectRepository(UserEntity)
     private readonly userRepo: Repository<UserEntity>,
     private readonly dataSource: DataSource,
-    private readonly gateway: TasksGateway
+    private readonly gateway: TasksGateway,
+    private readonly eventsPublisher: EventsPublisher
   ) {}
 
   async onModuleInit() {
+    await this.dataSource.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY,
+        username VARCHAR(64) UNIQUE NOT NULL,
+        email VARCHAR(255) NOT NULL DEFAULT '',
+        avatar_url TEXT NULL,
+        position VARCHAR(120) NULL,
+        department VARCHAR(120) NULL,
+        bio TEXT NULL
+      );
+    `);
     await this.dataSource.query(`
       CREATE TABLE IF NOT EXISTS board_tasks (
         id SERIAL PRIMARY KEY,
@@ -87,13 +102,77 @@ export class TasksService implements OnModuleInit {
     await this.dataSource.query(
       `ALTER TABLE board_task_comments ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb;`
     );
+    this.initRedis();
+  }
+
+  private redisWrite: Redis | Cluster | null = null;
+  private redisRead: Redis | Cluster | null = null;
+  private readonly l1Cache = new L1Cache(5000, 1000);
+
+  private initRedis() {
+    const clusterRaw = (process.env.REDIS_CLUSTER_NODES || "").trim();
+    if (clusterRaw) {
+      const nodes = clusterRaw
+        .split(",")
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .map((item) => {
+          const [host, portStr] = item.split(":");
+          return { host, port: Number(portStr || 6379) };
+        });
+      this.redisWrite = new Redis.Cluster(nodes, {
+        scaleReads: "slave",
+        redisOptions: { maxRetriesPerRequest: 1 },
+      });
+      this.redisRead = this.redisWrite;
+      this.redisWrite.on("error", () => {});
+      return;
+    }
+
+    const url = process.env.REDIS_URL;
+    if (!url) return;
+    const readUrl = process.env.REDIS_READ_URL || url;
+    this.redisWrite = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    this.redisRead =
+      readUrl === url
+        ? this.redisWrite
+        : new Redis(readUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    this.redisWrite.on("error", () => {});
+    this.redisRead.on("error", () => {});
+  }
+
+  private async invalidateTaskCache() {
+    this.l1Cache.del("cache:tasks:list:default");
+    if (!this.redisWrite) return;
+    try {
+      await this.redisWrite.del("cache:tasks:list:default");
+    } catch {
+      // fail open
+    }
   }
 
   async listUsers() {
-    return this.userRepo.find({
+    const l1 = this.l1Cache.get("cache:users:list");
+    if (l1) return JSON.parse(l1);
+    if (this.redisRead) {
+      try {
+        const cached = await this.redisRead.get("cache:users:list");
+        if (cached) {
+          this.l1Cache.set("cache:users:list", cached, 5000);
+          return JSON.parse(cached);
+        }
+      } catch {}
+    }
+    const users = await this.userRepo.find({
       select: ["id", "username", "email", "avatar_url", "position"],
       order: { username: "ASC" },
     });
+    const serialized = JSON.stringify(users);
+    this.l1Cache.set("cache:users:list", serialized, 5000);
+    if (this.redisWrite) {
+      this.redisWrite.set("cache:users:list", serialized, "EX", 30).catch(() => {});
+    }
+    return users;
   }
 
   private async assertUserExists(username: string): Promise<void> {
@@ -110,6 +189,27 @@ export class TasksService implements OnModuleInit {
     search?: string;
     sort?: string;
   }) {
+    const isDefaultQuery =
+      !filters?.status &&
+      (!filters?.priority || filters.priority === "all") &&
+      (!filters?.assignee_username || filters.assignee_username === "all") &&
+      (!filters?.search || !filters.search.trim()) &&
+      (!filters?.sort || filters.sort === "newest");
+
+    if (isDefaultQuery) {
+      const l1 = this.l1Cache.get("cache:tasks:list:default");
+      if (l1) return JSON.parse(l1);
+      if (this.redisRead) {
+        try {
+          const cached = await this.redisRead.get("cache:tasks:list:default");
+          if (cached) {
+            this.l1Cache.set("cache:tasks:list:default", cached, 3000);
+            return JSON.parse(cached);
+          }
+        } catch {}
+      }
+    }
+
     const qb = this.taskRepo
       .createQueryBuilder("t")
       .loadRelationCountAndMap("t.comments_count", "t.comments");
@@ -181,7 +281,15 @@ export class TasksService implements OnModuleInit {
         break;
     }
 
-    return qb.getMany();
+    const rows = await qb.getMany();
+    if (isDefaultQuery) {
+      const serialized = JSON.stringify(rows);
+      this.l1Cache.set("cache:tasks:list:default", serialized, 3000);
+      if (this.redisWrite) {
+        this.redisWrite.set("cache:tasks:list:default", serialized, "EX", 15).catch(() => {});
+      }
+    }
+    return rows;
   }
 
   async getTaskDetails(taskId: number) {
@@ -240,8 +348,20 @@ export class TasksService implements OnModuleInit {
       attachments,
     });
 
-    const saved = await this.taskRepo.save(entity);
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const txSaved = await manager.save(BoardTaskEntity, entity);
+      if (txSaved.assignee_username && txSaved.assignee_username !== txSaved.creator_username) {
+        await this.eventsPublisher.enqueueOutbox(manager, "task.assigned", {
+          target_username: txSaved.assignee_username,
+          actor_username: txSaved.creator_username,
+          task_id: txSaved.id,
+          task_title: txSaved.title,
+        });
+      }
+      return txSaved;
+    });
     const created = { ...saved, comments_count: 0 };
+    await this.invalidateTaskCache();
     this.gateway.emitTaskCreated(created);
     return created;
   }
@@ -304,6 +424,7 @@ export class TasksService implements OnModuleInit {
     const commentsCount = await this.commentRepo.count({ where: { task_id: taskId } });
 
     const updated = { ...saved, comments_count: commentsCount };
+    await this.invalidateTaskCache();
     this.gateway.emitTaskUpdated(updated);
     return updated;
   }
@@ -313,6 +434,7 @@ export class TasksService implements OnModuleInit {
     if (!res.affected) {
       throw new NotFoundException(`Task #${taskId} not found`);
     }
+    await this.invalidateTaskCache();
     this.gateway.emitTaskDeleted(taskId);
     return { deleted: true, id: taskId };
   }
@@ -351,11 +473,24 @@ export class TasksService implements OnModuleInit {
       mentions: validMentions,
       attachments,
     });
-    const comment = await this.commentRepo.save(commentEntity);
+    const comment = await this.dataSource.transaction(async (manager) => {
+      const savedComment = await manager.save(BoardTaskCommentEntity, commentEntity);
+      await manager.update(BoardTaskEntity, { id: taskId }, { updated_at: new Date() });
+      for (const targetUsername of validMentions) {
+        if (targetUsername !== authorUsername) {
+          await this.eventsPublisher.enqueueOutbox(manager, "task.mention", {
+            target_username: targetUsername,
+            actor_username: authorUsername || "system",
+            task_id: taskId,
+            task_title: task.title,
+            snippet: trimmed.slice(0, 140),
+          });
+        }
+      }
+      return savedComment;
+    });
 
-    task.updated_at = new Date();
-    await this.taskRepo.save(task);
-
+    await this.invalidateTaskCache();
     this.gateway.emitCommentAdded({ task_id: taskId, comment });
     const refreshed = await this.getTaskDetails(taskId);
     this.gateway.emitTaskUpdated(refreshed);
@@ -385,6 +520,7 @@ export class TasksService implements OnModuleInit {
 
     await this.commentRepo.delete({ id: commentId });
 
+    await this.invalidateTaskCache();
     this.gateway.emitCommentDeleted({ task_id: taskId, comment_id: commentId });
     const refreshed = await this.getTaskDetails(taskId);
     this.gateway.emitTaskUpdated(refreshed);

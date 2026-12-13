@@ -14,17 +14,24 @@ class ServiceClients:
         self.task: httpx.AsyncClient | None = None
         self.profile: httpx.AsyncClient | None = None
         self.dm: httpx.AsyncClient | None = None
+        self.auth: httpx.AsyncClient | None = None
         self.whisper: httpx.AsyncClient | None = None
 
     async def startup(self) -> None:
-        self.chat = httpx.AsyncClient(base_url=settings.CHAT_SERVICE_URL, timeout=15.0)
-        self.task = httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=15.0)
-        self.profile = httpx.AsyncClient(base_url=settings.PROFILE_SERVICE_URL, timeout=15.0)
-        self.dm = httpx.AsyncClient(base_url=settings.DM_SERVICE_URL, timeout=15.0)
-        self.whisper = httpx.AsyncClient(base_url=settings.WHISPER_URL, timeout=120.0)
+        limits = httpx.Limits(max_connections=500, max_keepalive_connections=200)
+        self.chat = httpx.AsyncClient(base_url=settings.CHAT_SERVICE_URL, timeout=15.0, limits=limits)
+        self.task = httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=15.0, limits=limits)
+        self.profile = httpx.AsyncClient(base_url=settings.PROFILE_SERVICE_URL, timeout=15.0, limits=limits)
+        self.dm = httpx.AsyncClient(base_url=settings.DM_SERVICE_URL, timeout=15.0, limits=limits)
+        self.auth = httpx.AsyncClient(base_url=settings.AUTH_SERVICE_URL, timeout=15.0, limits=limits)
+        self.whisper = httpx.AsyncClient(
+            base_url=settings.WHISPER_URL,
+            timeout=120.0,
+            limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+        )
 
     async def shutdown(self) -> None:
-        for client in (self.chat, self.task, self.profile, self.dm, self.whisper):
+        for client in (self.chat, self.task, self.profile, self.dm, self.auth, self.whisper):
             if client is not None:
                 await client.aclose()
 

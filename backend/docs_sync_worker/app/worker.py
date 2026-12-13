@@ -47,6 +47,13 @@ async def handle_rpc_message(
                     str(payload["file_path"]),
                     str(payload["content"]),
                 )
+            elif action == "create_doc":
+                resp = await sync_svc.create_doc(
+                    str(payload["file_path"]),
+                    str(payload["content"]),
+                )
+            elif action == "delete_doc":
+                resp = await sync_svc.delete_doc(str(payload["file_path"]))
             else:
                 stats = await sync_svc.sync_once()
                 resp = {"status": "ok", "stats": stats}

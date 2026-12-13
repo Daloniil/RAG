@@ -165,25 +165,6 @@ export const api = {
       }
     );
   },
-  getTools() {
-    return request<{ tools: ToolSchema[] }>("/api/tools");
-  },
-  getMemory() {
-    return request<{ namespace: string; memories: MemoryItem[] }>("/api/memory");
-  },
-  deleteMemory(vectorId: string) {
-    return request<{ deleted: boolean; id: string }>(`/api/memory/${encodeURIComponent(vectorId)}`, {
-      method: "DELETE",
-    });
-  },
-  getDocs() {
-    return request<IndexedDocItem[]>("/api/docs");
-  },
-  syncDocs() {
-    return request<{ status: string; stats: Record<string, unknown> }>("/api/docs/sync", {
-      method: "POST",
-    });
-  },
   getUserProfileByUsername(username: string) {
     return request<User>(`/api/users/${encodeURIComponent(username)}/profile`);
   },
